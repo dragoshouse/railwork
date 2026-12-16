@@ -276,6 +276,30 @@ mod tests {
     }
 
     #[test]
+    fn stages_d1_without_unlocked_adapters() {
+        let temp = std::env::temp_dir().join(format!("railwork-lock-test-{}", std::process::id()));
+        fs::create_dir(&temp).unwrap();
+        let app = temp.join("app");
+        let local = temp.join("workspace-gems");
+        let external = temp.join("external");
+        let stage = temp.join("stage");
+        for adapter in ["railwork", "railwork-d1", "railwork-pg", "railwork-mongo", "railwork-firebase"] {
+            let dir = local.join(adapter).join("lib");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("fixture.rb"), "# fixture").unwrap();
+        }
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("Gemfile.lock"), "PATH\n  specs:\n    railwork-d1 (0.2.0)\n").unwrap();
+        fs::create_dir_all(external.join("railwork-pg-0.2.0/lib")).unwrap();
+        fs::write(external.join("railwork-pg-0.2.0/lib/fixture.rb"), "# not bundled").unwrap();
+        let result = stage_vfs(&app, None, &local.join("railwork/lib"), Some(&external), &stage);
+        let kept = ["railwork", "railwork-d1"].into_iter().all(|name| stage.join("gems").join(name).join("lib/fixture.rb").is_file());
+        let pruned = ["railwork-pg", "railwork-pg-0.2.0", "railwork-mongo", "railwork-firebase"].into_iter().all(|name| !stage.join("gems").join(name).exists());
+        fs::remove_dir_all(temp).unwrap();
+        assert!(result.is_ok() && kept && pruned);
+    }
+
+    #[test]
     fn prunes_unused_rails_railties() {
         assert!(!should_keep_gem_dir("actionmailbox-8.0.5.1"));
         assert!(!should_keep_gem_dir("actiontext-8.0.5.1"));
