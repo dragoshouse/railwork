@@ -1,0 +1,51 @@
+name: Railwork CI
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '22.23.1'
+      - name: Install Rust with the WASI target
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-wasip1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup override set 1.98.1
+      - name: Install locked JavaScript dependencies
+        run: |
+          npm install --global pnpm@9.9.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm install --frozen-lockfile
+      - name: Check generated ABI
+        run: cargo run --locked -p xtask -- codegen --check
+      - name: Rust workspace tests
+        run: cargo test --locked --workspace
+      - name: Check and build the host
+        run: |
+          pnpm -r run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @railwork/host-wintercg run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test packages/host-wintercg/test/abi.test.mjs
+      - name: Build and verify in workerd
+        run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --build-hygiene
+      - name: Audit the example and its built artifact
+        run: cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --json

@@ -1,17 +1,20 @@
 {
   "name": "railwork",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@9.9.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "build": "pnpm --filter @railwork/cli run build",
     "build:core": "cargo build --target wasm32-wasip1 --release -p railwork-core",
     "typecheck": "pnpm -r run typecheck",
     "benchmark": "node examples/v8-hello-rack/benchmark.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260701.0"
   }
 }

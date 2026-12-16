@@ -1,6 +1,6 @@
 # Quickstart
 
-Use a Railwork source checkout, Rust with the wasm32-wasip1 target, Node and pnpm, and a local Wrangler/workerd install. The managed installer uses curl and tar; Windows uses curl.exe and the OS bsdtar. Build the host once: `pnpm install && pnpm --filter @railwork/host-wintercg build`.
+Use a Railwork source checkout, Rust with the wasm32-wasip1 target, Node 22 and pnpm. The locked workspace install supplies Miniflare and workerd for verification; Wrangler is only needed for railwork dev. The managed installer uses curl and tar; Windows uses curl.exe and the OS bsdtar. Build the host once: `pnpm install --frozen-lockfile && pnpm --filter @railwork/host-wintercg build`.
 
 From the workspace root:
 

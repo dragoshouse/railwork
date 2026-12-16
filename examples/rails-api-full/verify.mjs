@@ -40,12 +40,7 @@ const repoRoot = resolve(here, "..", "..");
 
 function parseArgs(argv) {
   let distDir = resolve(repoRoot, "dist/rails-api-full"), hygieneFixture = false, buildHygiene = false;
-  let workerdBin =
-    process.env.WORKERD_BIN ||
-    resolve(
-      process.env.APPDATA || "",
-      "npm/node_modules/wrangler/node_modules/@cloudflare/workerd-windows-64/bin/workerd.exe",
-    );
+  let workerdBin = process.env.WORKERD_BIN;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dist") distDir = resolve(argv[++i]);
     else if (argv[i] === "--workerd") workerdBin = resolve(argv[++i]);
@@ -95,7 +90,7 @@ function auditWasmBinary(wasmPath, hygieneFixture) {
   }
   if (hygieneFixture) assert.ok(buf.includes(Buffer.from(fixtureMarkers.allowed)), "hygiene fixture was not compiled");
   const sizeMiB = buf.length / (1024 * 1024);
-  console.log(`[audit] wasm: ${wasmPath} (${sizeMiB.toFixed(2)} MiB)`);
+  console.log(`[audit] wasm: railwork.wasm (${sizeMiB.toFixed(2)} MiB)`);
   assert.ok(buf.length < 25 * 1024 * 1024, `wasm size ${sizeMiB.toFixed(2)} MiB exceeds 25 MiB`);
   assert.equal(buf.subarray(0, 4).toString("binary"), "\x00asm", "valid wasm magic");
 
@@ -710,7 +705,11 @@ async function waitForServer(url, timeoutMs = 10000) {
 }
 
 async function main() {
-  const { distDir, workerdBin, hygieneFixture, buildHygiene } = parseArgs(process.argv.slice(2));
+  const { distDir, workerdBin: override, hygieneFixture, buildHygiene } = parseArgs(process.argv.slice(2));
+  const require = createRequire(import.meta.url);
+  const miniflarePath = require.resolve("miniflare");
+  const { Miniflare } = require(miniflarePath);
+  const workerdBin = override ? resolve(override) : createRequire(miniflarePath)("workerd").default;
   if (buildHygiene) buildHygieneFixture(distDir);
   const wasmPath = join(distDir, "railwork.wasm");
   assert.ok(existsSync(wasmPath), `missing ${wasmPath}`);
@@ -815,8 +814,8 @@ export default {
 
   const startWorker = async () => {
     const port = 18787 + Math.floor(Math.random() * 1000);
-    const require = createRequire(workerdBin);
-    const { Miniflare } = require("miniflare");
+
+
     let proc, stderr = "";
     const originalSpawn = childProcess.spawn;
     childProcess.spawn = (command, args, options) => {

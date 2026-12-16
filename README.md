@@ -18,6 +18,15 @@ cargo run -p railwork-cli -- build --app examples/rails-api-full --target cloudf
 node examples/rails-api-full/verify.mjs --dist dist/rails-api-full
 ```
 
+Create and audit your own app with the CLI:
+
+```sh
+railwork new demo --db d1
+railwork doctor --app demo --json
+```
+
+See the [v0.2 announcement](docs/launch-v0.2.md) for scope and benchmark context.
+
 ## Local verification
 
 The [v0.2 verification run](examples/rails-api-full/verify-v0.2-workerd.log) passed the full gate on workerd:
