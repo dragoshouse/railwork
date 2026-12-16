@@ -829,7 +829,10 @@ export default {
       scriptPath: join(scratch, "harness.js"),
       modules: true,
       modulesRoot: scratch,
-      modulesRules: [{ type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false }],
+      modulesRules: [
+        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js"] },
+        { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
+      ],
       d1Databases: { DB: "railwork-local" },
       bindings: { RAILS_MASTER_KEY: runtimeKey, RAILWORK_VERIFY_EXPECTED_KEY: runtimeKey, DATABASE_URL: runtimeDatabaseUrl, RAILWORK_VERIFY_EXPECTED_DATABASE_URL: runtimeDatabaseUrl },
       queueProducers: { RW_TEST_QUEUE: "railwork-test" },
