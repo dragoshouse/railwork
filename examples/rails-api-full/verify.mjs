@@ -800,6 +800,10 @@ export default {
 
   writeFileSync(join(scratch, "harness.js"), harnessJs);
   writeFileSync(join(scratch, "host.mjs"), readFileSync(join(distDir, "host/index.js")));
+  for (const mod of ["abi.js", "abi_generated.js"]) {
+    const path = join(distDir, "host", mod);
+    if (existsSync(path)) cpSync(path, join(scratch, mod));
+  }
   writeFileSync(join(scratch, "railwork.wasm"), readFileSync(wasmPath));
 
   const commonHeaders = {

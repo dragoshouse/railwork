@@ -461,6 +461,10 @@ function main(): void {
     const hostDest = join(opts.outDir, "host");
     mkdirSync(hostDest, { recursive: true });
     cpSync(hostDist, join(hostDest, "index.js"), { recursive: false });
+    for (const name of ["abi.js", "abi_generated.js", "jspi.d.ts"]) {
+      const source = hostDist.replace(/index\.js$/, name);
+      if (existsSync(source)) cpSync(source, join(hostDest, name));
+    }
     const hostTypes = hostDist.replace(/index\.js$/, "index.d.ts");
     if (existsSync(hostTypes)) {
       cpSync(hostTypes, join(hostDest, "index.d.ts"), { recursive: false });

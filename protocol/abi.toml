@@ -1,0 +1,52 @@
+# Railwork v0.2 keeps the v0.1 wire representation.
+# Types are LE. text/bytes and arrays are length-prefixed (bytes or element count).
+# Batch rows are row-major with column_count cells per row.
+endianness = "little"
+
+[HttpRequestFrame]
+method = "text:u8"
+path = "text:u16"
+query = "text:u16"
+headers = "array:u16:Header"
+body = "bytes:u32"
+
+[Header]
+key = "text:u16"
+value = "text:u16"
+
+[HttpResponseFrame]
+status = "u16"
+headers = "array:u16:Header"
+body = "bytes:u32"
+
+[OutboundHttpFrame]
+alias = "HttpRequestFrame"
+
+[D1ExecRequestFrame]
+binding = "text:u8"
+mode = "u8"
+statements = "array:u16:D1Statement"
+
+[D1Statement]
+sql = "text:u32"
+params = "array:u16:D1Cell"
+
+[D1Cell]
+tag = "u8"
+payload = "bytes:u32"
+integer_value = "i64"
+float_value = "f64"
+
+[D1ExecResponseFrame]
+ok = "u8"
+error = "text:u16"
+changes = "u32"
+last_row_id = "i64"
+columns = "array:u16:D1Column"
+rows = "array:u32:D1Cell"
+
+[D1Column]
+name = "text:u16"
+
+[QueueDispatchFrame]
+payload = "rest"

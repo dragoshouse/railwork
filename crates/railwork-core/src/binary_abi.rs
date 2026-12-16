@@ -19,6 +19,7 @@
 //! ```
 
 use std::fmt;
+use crate::abi_generated::{header as h, http_request_frame as q, http_response_frame as s};
 
 /// A decoded HTTP request. Header names are lower-cased ASCII.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,20 +97,11 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
-    fn u8(&mut self, field: &'static str) -> Result<u8, AbiError> {
-        Ok(self.take(1, field)?[0])
+    fn uint<const N: usize>(&mut self, field: &'static str) -> Result<u32, AbiError> {
+        let mut bytes = [0; 4];
+        bytes[..N].copy_from_slice(self.take(N, field)?);
+        Ok(u32::from_le_bytes(bytes))
     }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, AbiError> {
-        let b = self.take(2, field)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, AbiError> {
-        let b = self.take(4, field)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
     fn bytes(&mut self, len: usize, field: &'static str) -> Result<&'a [u8], AbiError> {
         self.take(len, field)
     }
@@ -126,14 +118,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn push_u16(out: &mut Vec<u8>, v: u16) {
-    out.extend_from_slice(&v.to_le_bytes());
+fn push_uint<const N: usize>(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes()[..N]);
 }
 
-fn push_u32(out: &mut Vec<u8>, v: u32) {
-    out.extend_from_slice(&v.to_le_bytes());
+const fn max_uint(bytes: usize) -> usize {
+    (u32::MAX >> (32 - bytes * 8)) as usize
 }
-
 fn check_len(field: &'static str, len: usize, max: usize) -> Result<(), AbiError> {
     if len > max {
         Err(AbiError::FieldTooLarge { field, len })
@@ -147,26 +138,26 @@ fn check_len(field: &'static str, len: usize, max: usize) -> Result<(), AbiError
 pub fn decode_request(buf: &[u8]) -> Result<RequestFrame, AbiError> {
     let mut r = Reader::new(buf);
 
-    let method_len = r.u8("method_len")? as usize;
+    let method_len = r.uint::<{ q::METHOD }>("method_len")? as usize;
     let method = r.text(method_len, "method")?;
 
-    let path_len = r.u16("path_len")? as usize;
+    let path_len = r.uint::<{ q::PATH }>("path_len")? as usize;
     let path = r.text(path_len, "path")?;
 
-    let query_len = r.u16("query_len")? as usize;
+    let query_len = r.uint::<{ q::QUERY }>("query_len")? as usize;
     let query = r.text(query_len, "query")?;
 
-    let header_count = r.u16("header_count")? as usize;
+    let header_count = r.uint::<{ q::HEADERS }>("header_count")? as usize;
     let mut headers = Vec::with_capacity(header_count);
     for _ in 0..header_count {
-        let key_len = r.u16("header_key_len")? as usize;
+        let key_len = r.uint::<{ h::KEY }>("header_key_len")? as usize;
         let key = r.text(key_len, "header_key")?;
-        let val_len = r.u16("header_val_len")? as usize;
+        let val_len = r.uint::<{ h::VALUE }>("header_val_len")? as usize;
         let val = r.text(val_len, "header_val")?;
         headers.push((key.to_ascii_lowercase(), val));
     }
 
-    let body_len = r.u32("body_len")? as usize;
+    let body_len = r.uint::<{ q::BODY }>("body_len")? as usize;
     let body = r.bytes(body_len, "body")?.to_vec();
 
     if !r.is_empty() {
@@ -183,15 +174,15 @@ pub fn decode_request(buf: &[u8]) -> Result<RequestFrame, AbiError> {
 /// Encode a request frame (used by tests and embedders; the JS host mirrors
 /// this byte-for-byte).
 pub fn encode_request(req: &RequestFrame) -> Result<Vec<u8>, AbiError> {
-    check_len("method", req.method.len(), u8::MAX as usize)?;
-    check_len("path", req.path.len(), u16::MAX as usize)?;
-    check_len("query", req.query.len(), u16::MAX as usize)?;
-    check_len("header_count", req.headers.len(), u16::MAX as usize)?;
+    check_len("method", req.method.len(), max_uint(q::METHOD))?;
+    check_len("path", req.path.len(), max_uint(q::PATH))?;
+    check_len("query", req.query.len(), max_uint(q::QUERY))?;
+    check_len("header_count", req.headers.len(), max_uint(q::HEADERS))?;
     for (k, v) in &req.headers {
-        check_len("header_key", k.len(), u16::MAX as usize)?;
-        check_len("header_val", v.len(), u16::MAX as usize)?;
+        check_len("header_key", k.len(), max_uint(h::KEY))?;
+        check_len("header_val", v.len(), max_uint(h::VALUE))?;
     }
-    check_len("body", req.body.len(), u32::MAX as usize)?;
+    check_len("body", req.body.len(), max_uint(q::BODY))?;
 
     let mut out = Vec::with_capacity(
         1 + req.method.len()
@@ -201,43 +192,43 @@ pub fn encode_request(req: &RequestFrame) -> Result<Vec<u8>, AbiError> {
             + req.body.len()
             + 4,
     );
-    out.push(req.method.len() as u8);
+    push_uint::<{ q::METHOD }>(&mut out, req.method.len() as u32);
     out.extend_from_slice(req.method.as_bytes());
-    push_u16(&mut out, req.path.len() as u16);
+    push_uint::<{ q::PATH }>(&mut out, req.path.len() as u32);
     out.extend_from_slice(req.path.as_bytes());
-    push_u16(&mut out, req.query.len() as u16);
+    push_uint::<{ q::QUERY }>(&mut out, req.query.len() as u32);
     out.extend_from_slice(req.query.as_bytes());
-    push_u16(&mut out, req.headers.len() as u16);
+    push_uint::<{ q::HEADERS }>(&mut out, req.headers.len() as u32);
     for (k, v) in &req.headers {
-        push_u16(&mut out, k.len() as u16);
+        push_uint::<{ h::KEY }>(&mut out, k.len() as u32);
         out.extend_from_slice(k.as_bytes());
-        push_u16(&mut out, v.len() as u16);
+        push_uint::<{ h::VALUE }>(&mut out, v.len() as u32);
         out.extend_from_slice(v.as_bytes());
     }
-    push_u32(&mut out, req.body.len() as u32);
+    push_uint::<{ q::BODY }>(&mut out, req.body.len() as u32);
     out.extend_from_slice(&req.body);
     Ok(out)
 }
 
 /// Encode a response frame.
 pub fn encode_response(resp: &ResponseFrame) -> Result<Vec<u8>, AbiError> {
-    check_len("header_count", resp.headers.len(), u16::MAX as usize)?;
+    check_len("header_count", resp.headers.len(), max_uint(s::HEADERS))?;
     for (k, v) in &resp.headers {
-        check_len("header_key", k.len(), u16::MAX as usize)?;
-        check_len("header_val", v.len(), u16::MAX as usize)?;
+        check_len("header_key", k.len(), max_uint(h::KEY))?;
+        check_len("header_val", v.len(), max_uint(h::VALUE))?;
     }
-    check_len("body", resp.body.len(), u32::MAX as usize)?;
+    check_len("body", resp.body.len(), max_uint(s::BODY))?;
 
     let mut out = Vec::with_capacity(2 + 2 + resp.body.len() + 4);
-    push_u16(&mut out, resp.status);
-    push_u16(&mut out, resp.headers.len() as u16);
+    push_uint::<{ s::STATUS }>(&mut out, resp.status as u32);
+    push_uint::<{ s::HEADERS }>(&mut out, resp.headers.len() as u32);
     for (k, v) in &resp.headers {
-        push_u16(&mut out, k.len() as u16);
+        push_uint::<{ h::KEY }>(&mut out, k.len() as u32);
         out.extend_from_slice(k.as_bytes());
-        push_u16(&mut out, v.len() as u16);
+        push_uint::<{ h::VALUE }>(&mut out, v.len() as u32);
         out.extend_from_slice(v.as_bytes());
     }
-    push_u32(&mut out, resp.body.len() as u32);
+    push_uint::<{ s::BODY }>(&mut out, resp.body.len() as u32);
     out.extend_from_slice(&resp.body);
     Ok(out)
 }
@@ -245,17 +236,17 @@ pub fn encode_response(resp: &ResponseFrame) -> Result<Vec<u8>, AbiError> {
 /// Decode a response frame (used by tests and embedders).
 pub fn decode_response(buf: &[u8]) -> Result<ResponseFrame, AbiError> {
     let mut r = Reader::new(buf);
-    let status = r.u16("status")?;
-    let header_count = r.u16("header_count")? as usize;
+    let status = r.uint::<{ s::STATUS }>("status")? as u16;
+    let header_count = r.uint::<{ s::HEADERS }>("header_count")? as usize;
     let mut headers = Vec::with_capacity(header_count);
     for _ in 0..header_count {
-        let key_len = r.u16("header_key_len")? as usize;
+        let key_len = r.uint::<{ h::KEY }>("header_key_len")? as usize;
         let key = r.text(key_len, "header_key")?;
-        let val_len = r.u16("header_val_len")? as usize;
+        let val_len = r.uint::<{ h::VALUE }>("header_val_len")? as usize;
         let val = r.text(val_len, "header_val")?;
         headers.push((key, val));
     }
-    let body_len = r.u32("body_len")? as usize;
+    let body_len = r.uint::<{ s::BODY }>("body_len")? as usize;
     let body = r.bytes(body_len, "body")?.to_vec();
     if !r.is_empty() {
         return Err(AbiError::LengthOverflow {

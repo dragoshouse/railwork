@@ -8,6 +8,7 @@
 //!  - `wizer.initialize` / `wizer-initialize` — build-time snapshot hooks
 
 pub mod asyncify;
+pub mod abi_generated;
 pub mod binary_abi;
 pub mod ext;
 #[cfg(all(target_arch = "wasm32", feature = "host-stubs"))]
@@ -375,7 +376,7 @@ fn run_dispatch(ptr_in: *const u8, len: usize, queue: bool) -> u64 {
     };
 
     let request = if queue {
-        Dispatch::Queue(buf.to_vec())
+        Dispatch::Queue(buf[abi_generated::queue_dispatch_frame::PAYLOAD..].to_vec())
     } else {
         match binary_abi::decode_request(buf) {
             Ok(req) => Dispatch::Http(req),
