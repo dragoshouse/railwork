@@ -171,6 +171,21 @@ fn copy_walk(
     Ok(count)
 }
 
+pub const ADAPTERS: &[&str] = &["railwork-d1", "railwork-pg", "railwork-mongo", "railwork-firebase"];
+
+pub fn locked_adapters(lock: &str) -> impl Iterator<Item = &'static str> + '_ {
+    ADAPTERS.iter().copied().filter(move |name| {
+        let mut specs = false;
+        lock.lines().any(|line| {
+            if !line.is_empty() && !line.starts_with(' ') { specs = false; }
+            if line == "  specs:" { specs = true; }
+            specs && line.strip_prefix("    ").is_some_and(|s| {
+                s.split_once(" (").is_some_and(|(candidate, _)| candidate == *name)
+            })
+        })
+    })
+}
+
 pub fn stage_vfs(
     app_dir: &Path,
     stdlib_dir: Option<&Path>,
@@ -199,6 +214,18 @@ pub fn stage_vfs(
         &|_, _| true,
     )?;
 
+    let lock = match fs::read_to_string(app_dir.join("Gemfile.lock")) {
+        Ok(lock) => lock,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("read Gemfile.lock: {err}")),
+    };
+    let gems = gem_lib_src.parent().and_then(Path::parent).ok_or("cannot find workspace gems")?;
+    for adapter in locked_adapters(&lock) {
+        let src = gems.join(adapter).join("lib");
+        if !src.is_dir() { return Err(format!("missing local adapter gem {adapter}")); }
+        gem_count += copy_filtered_tree(&src, &staging_dir.join("gems").join(adapter).join("lib"), &|_, _| true)?;
+    }
+
     if let Some(gdir) = extra_gems_dir {
         if gdir.is_dir() {
             let entries = fs::read_dir(gdir).map_err(|e| e.to_string())?;
@@ -208,7 +235,7 @@ pub fn stage_vfs(
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().to_string();
-                if !should_keep_gem_dir(&name) {
+                if !should_keep_gem_dir(&name) || ADAPTERS.iter().any(|adapter| name == *adapter || name.starts_with(&format!("{adapter}-"))) {
                     continue;
                 }
                 let lib_sub = p.join("lib");
@@ -239,6 +266,13 @@ mod tests {
         assert!(should_keep_stdlib_entry("3.3.0/enc/utf_8.rb", false));
         assert!(should_keep_stdlib_entry("3.3.0/enc/ascii_8bit.rb", false));
         assert!(should_keep_stdlib_entry("3.3.0/uri/http.rb", false));
+    }
+
+    #[test]
+    fn bundles_only_exact_locked_adapter_specs() {
+        let lock = "PATH\n  specs:\n    railwork-d1 (0.2.0)\n      railwork-pg (0.2.0)\n    railwork-firebase-extension (0.2.0)\n\nDEPENDENCIES\n  railwork-mongo!\n";
+        assert_eq!(locked_adapters(lock).collect::<Vec<_>>(), vec!["railwork-d1"]);
+        assert!(locked_adapters("").next().is_none());
     }
 
     #[test]

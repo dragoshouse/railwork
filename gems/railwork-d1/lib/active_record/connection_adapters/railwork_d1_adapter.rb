@@ -3,6 +3,8 @@
 require "railwork/abi_generated"
 
 module Railwork
+  D1BatchIsolationError = Class.new(defined?(ActiveRecord::TransactionIsolationError) ? ActiveRecord::TransactionIsolationError : StandardError)
+
   module D1
     class Error < StandardError; end
 
@@ -119,7 +121,7 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
 
         def begin_db_transaction
           if @tx_buffer
-            raise ActiveRecord::TransactionIsolationError, "D1 does not support nested transactions with buffered writes"
+            raise Railwork::D1BatchIsolationError, "D1 does not support nested transactions with buffered writes"
           end
 
           @tx_buffer = []
@@ -189,7 +191,7 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
                        Railwork::D1::Result.new(changes: 0, last_row_id: 0, columns: [], rows: [])
                      else
                        if @tx_buffer.any?
-                         raise ActiveRecord::TransactionIsolationError, "D1 cannot read uncommitted buffered writes"
+                         raise Railwork::D1BatchIsolationError, "D1 cannot read uncommitted buffered writes"
                        end
                        d1_exec(1, [[sql, type_casted_binds]])
                      end

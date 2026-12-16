@@ -15,6 +15,8 @@ rescue LoadError
   # Mongoid::Document, Railwork::Firebase::*, RailworkStore, and RailworkAdapter.
 end
 
+%w[railwork_d1 railwork_pg railwork_mongo railwork_firebase].each { |adapter| require adapter }
+
 root = File.exist?("/app/config.ru") || (defined?(Railwork::VFS) && Railwork::VFS.exist?("/app/config.ru")) ? "/app" : File.expand_path("..", __dir__)
 
 %w[

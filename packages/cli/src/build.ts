@@ -23,6 +23,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
+  readFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -427,6 +428,23 @@ function main(): void {
     () => true,
   );
   console.log(`  gem:    ${gemFiles} entries -> /gems/railwork/lib`);
+
+  const lockFile = join(opts.appDir, "Gemfile.lock");
+  const lock = existsSync(lockFile) ? readFileSync(lockFile, "utf8") : "";
+  const specs = new Set<string>();
+  let inSpecs = false;
+  for (const line of lock.split(/\r?\n/)) {
+    if (line && !line.startsWith(" ")) inSpecs = false;
+    if (line === "  specs:") inSpecs = true;
+    const name = inSpecs ? /^    ([\w-]+) \(/.exec(line)?.[1] : undefined;
+    if (name) specs.add(name);
+  }
+  for (const adapter of ["railwork-d1", "railwork-pg", "railwork-mongo", "railwork-firebase"]) {
+    if (!specs.has(adapter)) continue;
+    const dir = join(repoRoot, "gems", adapter, "lib");
+    if (!existsSync(dir)) throw new Error("missing local adapter gem " + adapter);
+    copyTree(dir, join(stagingDir, "gems", adapter, "lib"), () => true);
+  }
 
   // 4. Compile the core crate.
   if (!opts.skipCargo) {

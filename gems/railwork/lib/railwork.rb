@@ -15,11 +15,7 @@ module Railwork
     railwork/rack_bridge
     active_support/cache/railwork_store
     active_job/queue_adapters/railwork_adapter
-    active_record/connection_adapters/railwork_postgresql_adapter
-    active_record/connection_adapters/railwork_d1_adapter
     railwork/railtie
-    railwork/mongo
-    railwork/firebase
   ].each do |feat|
     require feat
   end

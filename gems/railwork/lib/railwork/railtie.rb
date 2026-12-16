@@ -9,6 +9,14 @@
 #  - Registers railwork_postgresql (and aliases postgresql inside Wasm)
 
 module Railwork
+  def self.record_adapters
+    @record_adapters ||= {}
+  end
+
+  def self.register_record_adapter(names, klass, path)
+    names.each { |name| record_adapters[name] = ["ActiveRecord::ConnectionAdapters::#{klass}", path] }
+  end
+
   def self.configure_rails!(app)
     cfg = app.config
     cfg.enable_reloading = false if cfg.respond_to?(:enable_reloading=)
@@ -46,26 +54,8 @@ if defined?(Rails::Railtie)
 
       initializer "railwork.active_record", before: "active_record.initialize_database" do
         if defined?(ActiveRecord::ConnectionAdapters)
-          ActiveRecord::ConnectionAdapters.register(
-            "railwork_postgresql",
-            "ActiveRecord::ConnectionAdapters::RailworkPostgresqlAdapter",
-            "active_record/connection_adapters/railwork_postgresql_adapter"
-          )
-          if defined?(Railwork::VFS)
-            ActiveRecord::ConnectionAdapters.register(
-              "postgresql",
-              "ActiveRecord::ConnectionAdapters::RailworkPostgresqlAdapter",
-              "active_record/connection_adapters/railwork_postgresql_adapter"
-            )
-          end
-          if Railwork.wasm?
-            %w[railwork_d1 d1].each do |name|
-              ActiveRecord::ConnectionAdapters.register(
-                name,
-                "ActiveRecord::ConnectionAdapters::RailworkD1Adapter",
-                "active_record/connection_adapters/railwork_d1_adapter"
-              )
-            end
+          Railwork.record_adapters.each do |name, (klass, path)|
+            ActiveRecord::ConnectionAdapters.register(name, klass, path)
           end
         end
       end
