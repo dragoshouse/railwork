@@ -1,0 +1,16 @@
+# Railwork
+
+> Alpha CRuby runtime for Rails/Rack applications in Cloudflare Workers.
+
+## Start here
+- [Quickstart](docs/quickstart.md): tools, CLI, and verification.
+- [Architecture](docs/architecture.md): Rust crates, ABI, ENV, concurrency, queue.
+
+## Adapters
+- [D1](docs/d1.md): D1 bindings and batch semantics.
+- [PostgreSQL](docs/postgres.md): socket and SQL proxy transports.
+- [MongoDB](docs/mongodb.md): experimental OP_MSG and Mongoid compatibility.
+- [Firebase](docs/firebase.md): experimental Firestore, RTDB, authentication.
+
+## Frontend
+- [Svelte and Inertia](docs/svelte-inertia.md): optional scaffold and integration boundary.

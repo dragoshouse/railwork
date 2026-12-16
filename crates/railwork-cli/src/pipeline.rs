@@ -33,75 +33,14 @@ pub fn find_repo_root(start: &Path) -> PathBuf {
             return cur;
         }
         if !cur.pop() {
-            return start.to_path_buf();
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            return if source.join("crates/railwork-core/Cargo.toml").is_file() {
+                source
+            } else {
+                start.to_path_buf()
+            };
         }
     }
-}
-
-pub fn discover_tool(explicit: Option<&Path>, env_var: &str, name: &str, fallbacks: &[&str]) -> PathBuf {
-    if let Some(p) = explicit {
-        return p.to_path_buf();
-    }
-    if let Ok(val) = env::var(env_var) {
-        if !val.is_empty() {
-            let p = PathBuf::from(val);
-            if p.exists() {
-                return p;
-            }
-        }
-    }
-    let exe_name = if cfg!(windows) && !name.ends_with(".exe") {
-        format!("{}.exe", name)
-    } else {
-        name.to_string()
-    };
-    if let Ok(path_env) = env::var("PATH") {
-        for dir in env::split_paths(&path_env) {
-            let cand = dir.join(&exe_name);
-            if cand.exists() {
-                return cand;
-            }
-        }
-    }
-    for fb in fallbacks {
-        let expanded = expand_env_vars(fb);
-        let p = PathBuf::from(expanded);
-        if p.exists() {
-            return p;
-        }
-    }
-    PathBuf::from(exe_name)
-}
-
-fn expand_env_vars(s: &str) -> String {
-    let mut out = s.to_string();
-    for key in ["LOCALAPPDATA", "USERPROFILE", "HOME"] {
-        let token = format!("${}", key);
-        if out.contains(&token) {
-            if let Ok(val) = env::var(key) {
-                out = out.replace(&token, &val);
-            }
-        }
-    }
-    out
-}
-
-pub fn discover_libruby_dir(repo_root: &Path) -> Option<PathBuf> {
-    if let Ok(v) = env::var("RAILWORK_LIBRUBY_DIR") {
-        let p = PathBuf::from(v);
-        if p.join("libruby-static.a").exists() || p.join("libruby.a").exists() {
-            return Some(p);
-        }
-    }
-    let candidates = [
-        repo_root.join("vendor/ruby-wasm/usr/local/lib"),
-        PathBuf::from(expand_env_vars(
-            "$LOCALAPPDATA/Temp/opencode/ruby-wasm/ruby-3.3-wasm32-unknown-wasip1-full/usr/local/lib",
-        )),
-    ];
-    candidates
-        .into_iter()
-        .find(|p| p.join("libruby-static.a").exists() || p.join("libruby.a").exists())
 }
 
 pub fn discover_stdlib_dir(explicit: Option<&Path>, libruby_dir: Option<&Path>) -> Option<PathBuf> {

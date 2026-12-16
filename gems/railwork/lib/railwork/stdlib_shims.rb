@@ -36,41 +36,37 @@ if defined?(Encoding)
 end
 
 if defined?(Railwork::TCPSocket)
-  class << Railwork::TCPSocket
-    alias_method :__rw_orig_connect, :connect unless method_defined?(:__rw_orig_connect)
-
+  module Railwork::StdlibShims::SocketClass
     def open_sockets
       @open_sockets ||= []
     end
 
     def connect(host, port, tls = false)
-      sock = __rw_orig_connect(host, port, tls)
-      open_sockets << sock
-      sock
+      super.tap { |socket| open_sockets << socket unless open_sockets.include?(socket) }
     end
 
     def close_all!
-      socks = open_sockets.dup
+      sockets = open_sockets.dup
       open_sockets.clear
-      socks.each do |s|
-        s.close unless s.closed?
+      sockets.each do |socket|
+        socket.close unless socket.closed?
       rescue StandardError
         nil
       end
     end
   end
 
-  class Railwork::TCPSocket
-    alias_method :__rw_orig_initialize, :initialize unless method_defined?(:__rw_orig_initialize)
-
-    def initialize(*args)
-      res = __rw_orig_initialize(*args)
-      self.class.open_sockets << self
-      res
+  module Railwork::StdlibShims::SocketInstance
+    def initialize(...)
+      super
+      sockets = self.class.open_sockets
+      sockets << self unless sockets.include?(self)
     end
   end
-end
 
+  Railwork::TCPSocket.singleton_class.prepend(Railwork::StdlibShims::SocketClass)
+  Railwork::TCPSocket.prepend(Railwork::StdlibShims::SocketInstance)
+end
 unless defined?(StringIO)
   class StringIO
     attr_reader :string

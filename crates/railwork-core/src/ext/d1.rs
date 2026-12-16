@@ -42,7 +42,8 @@ unsafe extern "C" fn rb_d1_exec_frame(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = frame;
-        let mut response = [0u8; 19];
+        use crate::abi_generated::d1_exec_response_frame as frame;
+        let mut response = [0u8; frame::OK + frame::CHANGES + frame::LAST_ROW_ID + frame::COLUMNS + frame::ROWS];
         response[0] = 1;
         ruby_ffi::string_from_bytes(&response)
     }

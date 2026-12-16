@@ -12,3 +12,5 @@ path = "src/main.rs"
 [dependencies]
 railwork-vfs = { path = "../railwork-vfs" }
 clap = { version = "4", features = ["derive"] }
+sha2 = "0.10"
+serde_json = "1"

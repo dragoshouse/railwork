@@ -17,6 +17,8 @@ end
 
 %w[railwork_d1 railwork_pg railwork_mongo railwork_firebase].each { |adapter| require adapter }
 
+Railwork.install_railtie!
+
 root = File.exist?("/app/config.ru") || (defined?(Railwork::VFS) && Railwork::VFS.exist?("/app/config.ru")) ? "/app" : File.expand_path("..", __dir__)
 
 %w[

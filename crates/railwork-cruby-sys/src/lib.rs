@@ -74,6 +74,16 @@ mod header_bindings {
         [(); std::mem::size_of::<railwork_method>()];
 }
 
+#[cfg(railwork_header_bindings)]
+unsafe fn rb_gc_register_address(addr: *mut Value) {
+    header_bindings::rb_gc_register_address(addr.cast());
+}
+
+#[cfg(railwork_header_bindings)]
+unsafe fn rb_gc_unregister_address(addr: *mut Value) {
+    header_bindings::rb_gc_unregister_address(addr.cast());
+}
+
 static mut RUBY_ARGV: [*mut c_char; 4] = [
     b"ruby\0".as_ptr() as *mut c_char,
     b"--disable=gems,did_you_mean,syntax_suggest,error_highlight\0".as_ptr() as *mut c_char,

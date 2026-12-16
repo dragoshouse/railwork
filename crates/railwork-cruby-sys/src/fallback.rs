@@ -8,7 +8,9 @@ extern "C" {
     pub(crate) fn ruby_cleanup(exitcode: c_int) -> c_int;
 
     // --- GC ---------------------------------------------------------------
+    #[cfg(not(railwork_header_bindings))]
     pub(crate) fn rb_gc_register_address(addr: *mut Value);
+    #[cfg(not(railwork_header_bindings))]
     pub(crate) fn rb_gc_unregister_address(addr: *mut Value);
     pub(crate) fn rb_gc_enable() -> Value;
 

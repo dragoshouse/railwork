@@ -12,7 +12,7 @@ fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("header_bindings.rs");
     let bin = env::var_os("RAILWORK_BINDGEN_BIN").unwrap_or_else(|| "bindgen".into());
     let mut command = Command::new(bin);
-    command.args(["abi_check.h", "--allowlist-type", "railwork_.*", "--no-layout-tests", "--output"])
+    command.args(["abi_check.h", "--allowlist-type", "railwork_.*", "--allowlist-function", "rb_gc_(un)?register_address", "--no-layout-tests", "--output"])
         .arg(&output).args(["--", "--target=wasm32-wasip1"])
         .arg("-I").arg(&headers);
     if let Some(arch_headers) = env::var_os("RAILWORK_LIBRUBY_ARCH_HEADERS") {

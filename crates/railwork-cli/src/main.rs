@@ -1,5 +1,7 @@
 //! `railwork` CLI: `railwork new`, `railwork build`, `railwork dev`.
 
+mod doctor;
+mod toolchain;
 mod pipeline;
 mod prune;
 mod scaffold;
@@ -23,6 +25,10 @@ enum Commands {
     New {
         /// Directory name for the new application
         name: PathBuf,
+        #[arg(long, value_enum, default_value = "d1")]
+        db: scaffold::Database,
+        #[arg(long, value_enum)]
+        frontend: Option<scaffold::Frontend>,
     },
     /// Prune stdlib/gems, compile railwork-core, run wasm-opt --asyncify + wizer, emit deploy bundle
     Build {
@@ -63,6 +69,15 @@ enum Commands {
         #[arg(long)]
         skip_wizer: bool,
     },
+    /// Audit an app for dependencies, input secrets, and artifact size
+    Doctor {
+        #[arg(long, default_value = ".")]
+        app: PathBuf,
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Build and serve locally via wrangler dev
     Dev {
         /// Application directory containing config.ru
@@ -87,8 +102,8 @@ fn main() {
 fn run() -> Result<(), String> {
     let cli = Cli::parse();
     match cli.command {
-        Commands::New { name } => {
-            scaffold::create_new_app(&name)?;
+        Commands::New { name, db, frontend } => {
+            scaffold::create_new_app(&name, db, frontend)?;
             println!("railwork: created {}", name.display());
             Ok(())
         }
@@ -119,6 +134,7 @@ fn run() -> Result<(), String> {
             skip_cargo,
             skip_wizer,
         ),
+        Commands::Doctor { app, wasm, json } => doctor::run(&app, wasm, json),
         Commands::Dev { app, port, out } => {
             build_app(
                 &app,
@@ -162,7 +178,7 @@ fn build_app(
     let out_dir = if out.is_absolute() { out.to_path_buf() } else { cwd.join(out) };
     let repo_root = pipeline::find_repo_root(&cwd);
 
-    let libruby_dir = pipeline::discover_libruby_dir(&repo_root);
+    let libruby_dir = Some(toolchain::libruby_dir()?);
     let stdlib_dir = pipeline::discover_stdlib_dir(stdlib, libruby_dir.as_deref());
     let gem_lib_src = repo_root.join("gems/railwork/lib");
     let staging_dir = out_dir.join(".vfs-staging");
@@ -187,12 +203,7 @@ fn build_app(
         pipeline::run_cargo_build(&repo_root, &staging_dir, libruby_dir.as_deref(), host_stubs, debug)?
     };
 
-    let wasm_opt_bin = pipeline::discover_tool(
-        wasm_opt_arg,
-        "WASM_OPT_BIN",
-        "wasm-opt",
-        &["$LOCALAPPDATA/worker-build/wasm-opt-x86_64-windows-132/bin/wasm-opt.exe"],
-    );
+    let wasm_opt_bin = toolchain::wasm_opt(wasm_opt_arg)?;
     let asyncified_wasm = staging_dir.join("railwork_asyncified.wasm");
     println!("railwork: running wasm-opt --asyncify -Oz");
     pipeline::run_wasm_opt_asyncify(&wasm_opt_bin, &raw_wasm, &asyncified_wasm)?;
@@ -201,12 +212,7 @@ fn build_app(
     if skip_wizer {
         fs::copy(&asyncified_wasm, &final_wasm).map_err(|e| e.to_string())?;
     } else {
-        let wizer_bin = pipeline::discover_tool(
-            wizer_arg,
-            "WIZER_BIN",
-            "wizer",
-            &["$LOCALAPPDATA/Temp/opencode/wizer-v11.0.3-x86_64-windows/wizer.exe"],
-        );
+        let wizer_bin = toolchain::wizer(wizer_arg)?;
         println!("railwork: snapshotting with wizer --allow-wasi");
         pipeline::run_wizer(&wizer_bin, &asyncified_wasm, &final_wasm, !host_stubs, &staging_dir)?;
     }
@@ -214,7 +220,7 @@ fn build_app(
     let final_size = fs::metadata(&final_wasm).map_err(|e| e.to_string())?.len();
     let mb = final_size as f64 / (1024.0 * 1024.0);
     println!("railwork: snapshot size = {:.2} MiB ({} bytes)", mb, final_size);
-    if final_size > pipeline::MAX_WASM_BYTES {
+    if final_size >= pipeline::MAX_WASM_BYTES {
         return Err(format!(
             "final wasm ({:.2} MiB) exceeds 25 MiB production envelope",
             mb

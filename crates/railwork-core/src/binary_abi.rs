@@ -276,6 +276,17 @@ impl ResponseFrame {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wire_bytes_match_v01_fixture() {
+        let expected = b"\x03GET\x03\x00/\xc3\xa9\x03\x00x=1\x01\x00\x01\x00x\x01\x00v\x02\x00\x00\x00\x00\xff";
+        let req = RequestFrame {
+            method: "GET".into(), path: "/\u{e9}".into(), query: "x=1".into(),
+            headers: vec![("x".into(), "v".into())], body: vec![0, 255],
+        };
+        assert_eq!(encode_request(&req).unwrap(), expected);
+        assert_eq!(decode_request(expected).unwrap(), req);
+    }
+
     fn sample_request() -> RequestFrame {
         RequestFrame {
             method: "POST".into(),

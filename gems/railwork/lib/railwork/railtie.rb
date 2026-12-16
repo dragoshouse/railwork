@@ -45,9 +45,12 @@ module Railwork
   end
 end
 
-if defined?(Rails::Railtie)
-  module Railwork
-    class Railtie < Rails::Railtie
+module Railwork
+  def self.install_railtie!
+    return if !defined?(Rails::Railtie) || const_defined?(:Railtie, false)
+
+    railtie = const_set(:Railtie, Class.new(Rails::Railtie))
+    railtie.class_eval do
       config.before_configuration do |app|
         Railwork.configure_rails!(app)
       end
@@ -64,5 +67,8 @@ if defined?(Rails::Railtie)
         Rails.cache = ActiveSupport::Cache::RailworkStore.new if defined?(ActiveSupport::Cache::RailworkStore)
       end
     end
+    const_set(:Railtie, railtie)
   end
 end
+
+Railwork.install_railtie!
