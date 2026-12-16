@@ -21,23 +21,7 @@ use std::ffi::{c_char, c_int};
 use std::ffi::c_void;
 use std::ptr;
 
-/// Flag set during `wizer.initialize` so WASI/host shims avoid JS-only imports
-/// and non-deterministic snapshot entropy.
-static mut IN_WIZER_INIT: bool = false;
-
-/// Set whether execution is currently inside `wizer.initialize`.
-#[inline]
-pub fn set_in_wizer_init(active: bool) {
-    unsafe {
-        IN_WIZER_INIT = active;
-    }
-}
-
-/// Returns `true` when executing inside `wizer.initialize`.
-#[inline]
-pub fn in_wizer_init() -> bool {
-    unsafe { IN_WIZER_INIT }
-}
+pub use railwork_vfs::{in_wizer_init, set_in_wizer_init};
 
 /// Default scratch buffer size (24 KiB) matching CRuby's `WASM_SETJMP_STACK_BUFFER_SIZE`.
 pub const ASYNCIFY_SCRATCH_BYTES: usize = 24 * 1024;

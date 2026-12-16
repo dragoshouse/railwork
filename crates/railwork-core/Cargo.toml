@@ -18,6 +18,8 @@ path = "src/lib.rs"
 host-stubs = []
 
 [dependencies]
+railwork-cruby-sys = { path = "../railwork-cruby-sys" }
+railwork-vfs = { path = "../railwork-vfs", features = ["embedded"] }
 aes = "0.8"
 aes-gcm = "0.10"
 bson = { version = "2", default-features = false }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/railwork-core", "crates/railwork-cli", "crates/xtask"]
+members = ["crates/railwork-core", "crates/railwork-cli", "crates/xtask", "crates/railwork-vfs", "crates/railwork-cruby-sys"]
 
 [workspace.package]
 version = "0.1.0"

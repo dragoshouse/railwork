@@ -3,8 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-#[path = "../../vfs_policy.rs"]
-mod vfs_policy;
+use railwork_vfs::policy as vfs_policy;
 
 const PRUNED_STDLIB_SEGMENTS: &[&str] = &[
     "irb",

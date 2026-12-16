@@ -10,4 +10,5 @@ name = "railwork"
 path = "src/main.rs"
 
 [dependencies]
+railwork-vfs = { path = "../railwork-vfs" }
 clap = { version = "4", features = ["derive"] }

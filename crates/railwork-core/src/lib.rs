@@ -15,10 +15,8 @@ pub mod ext;
 mod host_stubs;
 #[cfg(target_arch = "wasm32")]
 mod libc_stubs;
-pub mod ruby_ffi;
-pub mod vfs;
-#[cfg(target_arch = "wasm32")]
-mod wasi_fs;
+pub use railwork_cruby_sys as ruby_ffi;
+pub use railwork_vfs::vfs;
 
 use binary_abi::{RequestFrame, ResponseFrame};
 use ruby_ffi::Value;

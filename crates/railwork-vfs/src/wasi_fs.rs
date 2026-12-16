@@ -22,7 +22,6 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use crate::asyncify;
 use crate::vfs;
 use std::ffi::{c_int, c_void};
 use std::ptr;
@@ -369,7 +368,7 @@ pub extern "C" fn fd_write(
         Some(FdEntry::Dir { .. }) => return E_ISDIR,
         None => return E_BADF,
     }
-    if asyncify::in_wizer_init() {
+    if crate::in_wizer_init() {
         let mut nwritten: u32 = 0;
         let status = unsafe { real_wasi_fd_write(fd, iovs, iovs_len, &mut nwritten) };
         unsafe { write_u32(nwritten_ptr as *mut u8, nwritten) };
@@ -591,7 +590,7 @@ pub extern "C" fn environ_get(environ: *mut u8, environ_buf: *mut u8) -> u16 {
 
 #[export_name = "__wrap___wasi_clock_time_get"]
 pub extern "C" fn clock_time_get(_id: u32, _precision: u64, result_ptr: *mut u64) -> u16 {
-    let ns = if asyncify::in_wizer_init() {
+    let ns = if crate::in_wizer_init() {
         1_700_000_000_000_000_000u64
     } else {
         unsafe { host_time_ns() }
@@ -610,7 +609,7 @@ static mut WIZER_PRNG_STATE: u64 = 0x9E37_79B9_7F4A_7C15;
 
 #[export_name = "__wrap___wasi_random_get"]
 pub extern "C" fn random_get(buf_ptr: *mut u8, len: usize) -> u16 {
-    if asyncify::in_wizer_init() {
+    if crate::in_wizer_init() {
         let dst = unsafe { guest_slice_mut(buf_ptr, len) };
         unsafe {
             for chunk in dst.chunks_mut(8) {
@@ -646,7 +645,7 @@ pub extern "C" fn poll_oneoff(
 
 #[export_name = "__wrap___wasi_proc_exit"]
 pub extern "C" fn proc_exit(code: c_int) -> ! {
-    if asyncify::in_wizer_init() {
+    if crate::in_wizer_init() {
         unsafe { real_wasi_proc_exit(code as u32) }
     }
     unsafe { host_proc_exit(code) }

@@ -61,100 +61,17 @@ pub fn value_truthy(v: Value) -> bool {
     v != QFALSE && v != QNIL
 }
 
-extern "C" {
-    // --- interpreter lifecycle -------------------------------------------
-    fn ruby_init();
-    #[allow(dead_code)]
-    fn ruby_init_loadpath();
-    fn ruby_options(argc: c_int, argv: *mut *mut c_char) -> *mut c_void;
-    fn ruby_cleanup(exitcode: c_int) -> c_int;
+mod fallback;
+use fallback::*;
 
-    // --- GC ---------------------------------------------------------------
-    fn rb_gc_register_address(addr: *mut Value);
-    fn rb_gc_unregister_address(addr: *mut Value);
-    fn rb_gc_enable() -> Value;
-
-    // --- dispatch & exceptions --------------------------------------------
-    fn rb_protect(
-        func: unsafe extern "C" fn(*mut c_void) -> Value,
-        data: *mut c_void,
-        state: *mut c_int,
-    ) -> Value;
-    fn rb_funcallv(recv: Value, mid: Id, argc: c_int, argv: *const Value) -> Value;
-    fn rb_eval_string_protect(code: *const c_char, state: *mut c_int) -> Value;
-    fn rb_require(fname: *const c_char) -> Value;
-    #[allow(dead_code)]
-    fn rb_provide(feature: *const c_char);
-    fn rb_encdb_declare(name: *const c_char);
-    fn rb_encdb_alias(alias: *const c_char, orig: *const c_char) -> c_int;
-    fn rb_errinfo() -> Value;
-    fn rb_set_errinfo(err: Value);
-
-    // --- definition & introspection ---------------------------------------
-    fn rb_define_module(name: *const c_char) -> Value;
-    fn rb_define_module_under(outer: Value, name: *const c_char) -> Value;
-    fn rb_define_class(name: *const c_char, super_klass: Value) -> Value;
-    fn rb_define_class_under(outer: Value, name: *const c_char, super_klass: Value) -> Value;
-    fn rb_define_module_function(
-        module: Value,
-        name: *const c_char,
-        func: RubyMethod,
-        arity: c_int,
-    );
-    fn rb_define_method(klass: Value, name: *const c_char, func: RubyMethod, arity: c_int);
-    fn rb_define_singleton_method(obj: Value, name: *const c_char, func: RubyMethod, arity: c_int);
-    fn rb_define_const(module: Value, name: *const c_char, val: Value);
-    fn rb_intern(name: *const c_char) -> Id;
-    fn rb_const_get(klass: Value, id: Id) -> Value;
-    fn rb_const_defined(klass: Value, id: Id) -> c_int;
-    fn rb_iv_get(obj: Value, name: *const c_char) -> Value;
-    fn rb_iv_set(obj: Value, name: *const c_char, val: Value) -> Value;
-    fn rb_gv_get(name: *const c_char) -> Value;
-    fn rb_obj_is_kind_of(obj: Value, klass: Value) -> Value;
-    fn rb_raise(exc: Value, fmt: *const c_char, ...) -> !;
-
-    // --- strings & symbols ------------------------------------------------
-    fn rb_str_new(ptr: *const c_char, len: c_long) -> Value;
-    fn rb_utf8_str_new(ptr: *const c_char, len: c_long) -> Value;
-    fn rb_str_new_cstr(ptr: *const c_char) -> Value;
-    fn rb_string_value_ptr(v: *mut Value) -> *const c_char;
-    fn rb_str_bytesize(v: Value) -> Value;
-    fn rb_obj_as_string(v: Value) -> Value;
-    fn rb_sym2str(sym: Value) -> Value;
-    fn rb_id2name(id: Id) -> *const c_char;
-
-    // --- numbers & time ---------------------------------------------------
-    fn rb_float_new(d: c_double) -> Value;
-    fn rb_ll2inum(v: i64) -> Value;
-    fn rb_num2ll(v: Value) -> i64;
-    fn rb_num2dbl(v: Value) -> c_double;
-    fn rb_time_nano_new(sec: i64, nsec: c_long) -> Value;
-
-    // --- containers -------------------------------------------------------
-    fn rb_ary_new() -> Value;
-    fn rb_ary_new_capa(capa: c_long) -> Value;
-    fn rb_ary_push(ary: Value, item: Value) -> Value;
-    fn rb_ary_entry(ary: Value, offset: c_long) -> Value;
-    fn rb_hash_new() -> Value;
-    fn rb_hash_aref(hash: Value, key: Value) -> Value;
-    fn rb_hash_aset(hash: Value, key: Value, val: Value) -> Value;
-    fn rb_hash_foreach(hash: Value, func: HashForeachCb, farg: Value);
-
-    // --- core classes & exceptions ----------------------------------------
-    static rb_cObject: Value;
-    static rb_cHash: Value;
-    static rb_cArray: Value;
-    static rb_cString: Value;
-    static rb_cSymbol: Value;
-    static rb_cInteger: Value;
-    static rb_cFloat: Value;
-    static rb_cTime: Value;
-    static rb_eStandardError: Value;
-    static rb_eArgError: Value;
-    static rb_eRuntimeError: Value;
-    static rb_eIOError: Value;
-    static rb_eTypeError: Value;
-    static rb_eRangeError: Value;
+#[cfg(railwork_header_bindings)]
+#[allow(dead_code, non_camel_case_types)]
+mod header_bindings {
+    include!(concat!(env!("OUT_DIR"), "/header_bindings.rs"));
+    const _: [(); std::mem::size_of::<super::Value>()] =
+        [(); std::mem::size_of::<railwork_value>()];
+    const _: [(); std::mem::size_of::<super::RubyMethod>()] =
+        [(); std::mem::size_of::<railwork_method>()];
 }
 
 static mut RUBY_ARGV: [*mut c_char; 4] = [
