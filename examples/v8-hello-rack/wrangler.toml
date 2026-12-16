@@ -1,0 +1,28 @@
+# Cloudflare Workers / workerd configuration for the Railwork snapshot.
+#
+# Build first:
+#   pnpm install
+#   pnpm --filter @railwork/host-wintercg run build
+#   pnpm --filter @railwork/cli run build -- --app examples/v8-hello-rack
+#
+# That emits dist/railwork.wasm, dist/host/index.js and dist/worker.mjs.
+# This file points wrangler/workerd at that output directory: copy it next
+# to dist/worker.mjs (or adjust the paths below) before `wrangler dev`.
+
+name = "railwork-hello-rack"
+main = "../../dist/worker.mjs"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["no_nodejs_compat"]
+
+# The snapshot is a large CompiledWasm module; bind it as a wasm module so
+# worker.mjs can `import railworkWasm from "./railwork.wasm"`.
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true
+
+[build]
+command = "pnpm --filter @railwork/cli run build -- --app examples/v8-hello-rack"
+
+[vars]
+RAILWORK_SNAPSHOT = "railwork.wasm"

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/railwork-core", "crates/railwork-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+description = "Railwork: statically linked CRuby on wasm32-wasip1 for V8 isolates"
+homepage = "https://github.com/dragoshouse/railwork"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false
+incremental = false
+overflow-checks = false

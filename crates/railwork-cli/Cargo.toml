@@ -1,0 +1,13 @@
+[package]
+name = "railwork-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Self-contained CLI for building, snapshotting, and deploying Railwork apps"
+
+[[bin]]
+name = "railwork"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }

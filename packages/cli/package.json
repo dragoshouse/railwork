@@ -1,0 +1,22 @@
+{
+  "name": "@railwork/cli",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "railwork": "./dist/build.js"
+  },
+  "main": "./dist/build.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node dist/build.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/build.js"
+  },
+  "dependencies": {
+    "@railwork/host-wintercg": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.4"
+  }
+}

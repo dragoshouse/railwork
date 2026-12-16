@@ -1,0 +1,13 @@
+name = "rails-api-full"
+main = "../../dist/rails-api-full/worker.js"
+compatibility_date = "2026-07-01"
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "railwork-local"
+database_id = "00000000-0000-0000-0000-000000000001"

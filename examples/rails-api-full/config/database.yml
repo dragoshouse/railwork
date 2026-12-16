@@ -1,0 +1,14 @@
+production:
+  adapter: railwork_postgresql
+  host: 127.0.0.1
+  port: 15432
+  database: railwork_prod
+  username: railwork
+  password: railwork_secret
+  sslmode: disable
+
+d1:
+  adapter: railwork_d1
+  binding: DB
+  database_name: railwork-local
+  database_id: 00000000-0000-0000-0000-000000000001

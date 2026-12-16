@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+gem "rails", "~> 8.0"
+gem "railwork", path: "../../gems/railwork"
+gem "rack", "~> 3.0"

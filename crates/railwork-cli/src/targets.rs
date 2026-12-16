@@ -1,0 +1,381 @@
+//! Target deployment bundle emitters for Cloudflare, Vercel, Netlify, and AWS Amplify.
+
+use clap::ValueEnum;
+use std::fs;
+use std::path::Path;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum DeployTarget {
+    Cloudflare,
+    Vercel,
+    Netlify,
+    Amplify,
+}
+
+pub struct D1Config {
+    pub database_name: String,
+    pub database_id: String,
+}
+
+pub fn emit_bundle(
+    target: DeployTarget,
+    out_dir: &Path,
+    wasm_src: &Path,
+    host_js_src: Option<&Path>,
+    app_name: &str,
+    d1: Option<&D1Config>,
+) -> Result<(), String> {
+    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    match target {
+        DeployTarget::Cloudflare => emit_cloudflare(out_dir, wasm_src, host_js_src, app_name, d1),
+        DeployTarget::Vercel => emit_vercel(out_dir, wasm_src, host_js_src),
+        DeployTarget::Netlify => emit_netlify(out_dir, wasm_src, host_js_src),
+        DeployTarget::Amplify => emit_amplify(out_dir, wasm_src, host_js_src),
+    }
+}
+
+fn copy_host_and_wasm(
+    wasm_src: &Path,
+    wasm_dst: &Path,
+    host_js_src: Option<&Path>,
+    host_dir: &Path,
+) -> Result<(), String> {
+    if let Some(p) = wasm_dst.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    fs::copy(wasm_src, wasm_dst)
+        .map_err(|e| format!("copy wasm {} -> {}: {}", wasm_src.display(), wasm_dst.display(), e))?;
+    if let Some(hsrc) = host_js_src {
+        if hsrc.exists() {
+            fs::create_dir_all(host_dir).map_err(|e| e.to_string())?;
+            fs::copy(hsrc, host_dir.join("index.js")).map_err(|e| e.to_string())?;
+            let dts = hsrc.with_extension("d.ts");
+            if dts.exists() {
+                let _ = fs::copy(&dts, host_dir.join("index.d.ts"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn emit_cloudflare(
+    out_dir: &Path,
+    wasm_src: &Path,
+    host_js_src: Option<&Path>,
+    app_name: &str,
+    d1: Option<&D1Config>,
+) -> Result<(), String> {
+    copy_host_and_wasm(
+        wasm_src,
+        &out_dir.join("railwork.wasm"),
+        host_js_src,
+        &out_dir.join("host"),
+    )?;
+
+    let worker_js = r#"import { connect } from "cloudflare:sockets";
+import { createRailworkHost } from "./host/index.js";
+import railworkWasm from "./railwork.wasm";
+
+let hostPromise;
+function getHost(env) {
+  hostPromise ??= createRailworkHost(railworkWasm, {
+    env,
+    kv: env?.RAILWORK_KV,
+    queues: env?.RAILWORK_QUEUE ? { default: env.RAILWORK_QUEUE } : undefined,
+    tcpConnect: (hostname, port, tls) =>
+      connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),
+  });
+  return hostPromise;
+}
+
+export default {
+  async fetch(request, env) {
+    const host = await getHost(env);
+    return host.fetch(request);
+  },
+  async queue(batch, env) {
+    const host = await getHost(env);
+    const messages = batch.messages.map((m) => ({ body: m.body }));
+    await host.fetch(
+      new Request("https://railwork.internal/_railwork/queue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages }),
+      }),
+    );
+  },
+};
+"#;
+    fs::write(out_dir.join("worker.js"), worker_js).map_err(|e| e.to_string())?;
+
+    let d1_binding = d1.map(|config| format!(
+        "\n[[d1_databases]]\nbinding = \"DB\"\ndatabase_name = \"{}\"\ndatabase_id = \"{}\"\n",
+        config.database_name, config.database_id
+    )).unwrap_or_default();
+    let wrangler_toml = format!(
+        r#"name = "{app_name}"
+main = "worker.js"
+compatibility_date = "2026-07-01"
+
+[build]
+command = ""
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = false
+{d1_binding}"#
+    );
+    fs::write(out_dir.join("wrangler.toml"), wrangler_toml).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn emit_vercel(
+    out_dir: &Path,
+    wasm_src: &Path,
+    host_js_src: Option<&Path>,
+) -> Result<(), String> {
+    let vercel_out = out_dir.join(".vercel/output");
+    let func_dir = vercel_out.join("functions/index.func");
+    copy_host_and_wasm(
+        wasm_src,
+        &func_dir.join("railwork.wasm"),
+        host_js_src,
+        &func_dir.join("host"),
+    )?;
+
+    fs::write(
+        vercel_out.join("config.json"),
+        r#"{
+  "version": 3,
+  "routes": [
+    { "src": "/(.*)", "dest": "/index" }
+  ]
+}
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    fs::write(
+        func_dir.join(".vc-config.json"),
+        r#"{
+  "runtime": "edge",
+  "entrypoint": "index.js"
+}
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let entry_js = r#"import { createRailworkHost } from "./host/index.js";
+import wasmModule from "./railwork.wasm?module";
+
+let hostPromise;
+export default async function handler(request) {
+  hostPromise ??= createRailworkHost(wasmModule);
+  const host = await hostPromise;
+  return host.fetch(request);
+}
+"#;
+    fs::write(func_dir.join("index.js"), entry_js).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn emit_netlify(
+    out_dir: &Path,
+    wasm_src: &Path,
+    host_js_src: Option<&Path>,
+) -> Result<(), String> {
+    let edge_dir = out_dir.join(".netlify/edge-functions");
+    copy_host_and_wasm(
+        wasm_src,
+        &edge_dir.join("railwork.wasm"),
+        host_js_src,
+        &edge_dir.join("host"),
+    )?;
+
+    fs::write(
+        edge_dir.join("manifest.json"),
+        r#"{
+  "functions": [
+    { "function": "railwork", "pattern": "^/.*$" }
+  ],
+  "version": 1
+}
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let edge_js = r#"import { createRailworkHost } from "./host/index.js";
+
+let hostPromise;
+async function getHost() {
+  if (!hostPromise) {
+    const bytes = await Deno.readFile(new URL("./railwork.wasm", import.meta.url));
+    hostPromise = createRailworkHost(bytes);
+  }
+  return hostPromise;
+}
+
+export default async (request) => {
+  const host = await getHost();
+  return host.fetch(request);
+};
+"#;
+    fs::write(edge_dir.join("railwork.js"), edge_js).map_err(|e| e.to_string())?;
+
+    fs::write(
+        out_dir.join("netlify.toml"),
+        "[[edge_functions]]\npath = \"/*\"\nfunction = \"railwork\"\n",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn emit_amplify(
+    out_dir: &Path,
+    wasm_src: &Path,
+    host_js_src: Option<&Path>,
+) -> Result<(), String> {
+    let compute_dir = out_dir.join(".amplify-hosting/compute/default");
+    copy_host_and_wasm(
+        wasm_src,
+        &compute_dir.join("railwork.wasm"),
+        host_js_src,
+        &compute_dir.join("host"),
+    )?;
+
+    fs::write(
+        out_dir.join(".amplify-hosting/deploy-manifest.json"),
+        r#"{
+  "version": 1,
+  "framework": { "name": "railwork", "version": "0.2.0" },
+  "computeResources": [
+    {
+      "name": "default",
+      "runtime": "nodejs22.x",
+      "entrypoint": "index.mjs"
+    }
+  ],
+  "routes": [
+    { "path": "/*", "target": { "kind": "Compute", "src": "default" } }
+  ]
+}
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let lambda_mjs = r#"import { readFileSync } from "node:fs";
+import net from "node:net";
+import tls from "node:tls";
+import { createRailworkHost } from "./host/index.js";
+
+function nodeSocketAdapter(hostname, port, useTls) {
+  return new Promise((resolve, reject) => {
+    const sock = useTls
+      ? tls.connect({ host: hostname, port, servername: hostname })
+      : net.connect({ host: hostname, port });
+    const makeStreams = (s) => {
+      const readable = new ReadableStream({
+        start(ctrl) {
+          s.on("data", (chunk) => ctrl.enqueue(new Uint8Array(chunk)));
+          s.on("end", () => ctrl.close());
+          s.on("error", (err) => ctrl.error(err));
+        },
+      });
+      const writable = new WritableStream({
+        write(chunk) {
+          return new Promise((res, rej) => s.write(chunk, (e) => (e ? rej(e) : res())));
+        },
+        close() {
+          s.end();
+        },
+      });
+      return { readable, writable, close: () => s.destroy() };
+    };
+    sock.once("connect", () => {
+      const adapter = makeStreams(sock);
+      adapter.startTls = () => makeStreams(tls.connect({ socket: sock, servername: hostname }));
+      resolve(adapter);
+    });
+    sock.once("error", reject);
+  });
+}
+
+let hostPromise;
+export async function handler(event) {
+  hostPromise ??= createRailworkHost(
+    readFileSync(new URL("./railwork.wasm", import.meta.url)),
+    { tcpConnect: nodeSocketAdapter },
+  );
+  const host = await hostPromise;
+  const path = event.rawPath || "/";
+  const qs = event.rawQueryString ? `?${event.rawQueryString}` : "";
+  const method = event.requestContext?.http?.method || "GET";
+  const body = event.isBase64Encoded && event.body
+    ? Buffer.from(event.body, "base64")
+    : event.body;
+  const req = new Request(`https://railwork.amplify${path}${qs}`, {
+    method,
+    headers: event.headers || {},
+    body: method === "GET" || method === "HEAD" ? undefined : body,
+  });
+  const resp = await host.fetch(req);
+  return {
+    statusCode: resp.status,
+    headers: Object.fromEntries(resp.headers.entries()),
+    body: await resp.text(),
+  };
+}
+"#;
+    fs::write(compute_dir.join("index.mjs"), lambda_mjs).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("railwork-cli-test-{}-{}", tag, nanos))
+    }
+
+    #[test]
+    fn emits_all_four_target_bundles() {
+        let root = tmp_dir("bundles");
+        fs::create_dir_all(&root).unwrap();
+        let fake_wasm = root.join("in.wasm");
+        let fake_host = root.join("host.js");
+        fs::write(&fake_wasm, b"\0asm\x01\0\0\0").unwrap();
+        fs::write(&fake_host, b"export function createRailworkHost(){}").unwrap();
+
+        let cf = root.join("cf");
+        emit_bundle(DeployTarget::Cloudflare, &cf, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        assert!(cf.join("worker.js").exists());
+        assert!(cf.join("wrangler.toml").exists());
+        assert!(cf.join("railwork.wasm").exists());
+
+        let vc = root.join("vc");
+        emit_bundle(DeployTarget::Vercel, &vc, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        assert!(vc.join(".vercel/output/config.json").exists());
+        assert!(vc.join(".vercel/output/functions/index.func/.vc-config.json").exists());
+        assert!(vc.join(".vercel/output/functions/index.func/index.js").exists());
+
+        let nl = root.join("nl");
+        emit_bundle(DeployTarget::Netlify, &nl, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        assert!(nl.join(".netlify/edge-functions/railwork.js").exists());
+        assert!(nl.join(".netlify/edge-functions/manifest.json").exists());
+        assert!(nl.join("netlify.toml").exists());
+
+        let amp = root.join("amp");
+        emit_bundle(DeployTarget::Amplify, &amp, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        assert!(amp.join(".amplify-hosting/deploy-manifest.json").exists());
+        assert!(amp.join(".amplify-hosting/compute/default/index.mjs").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

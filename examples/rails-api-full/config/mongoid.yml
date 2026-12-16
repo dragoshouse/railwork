@@ -1,0 +1,6 @@
+production:
+  clients:
+    default:
+      database: railwork_mongo
+      hosts:
+        - 127.0.0.1:27018

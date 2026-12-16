@@ -67,3 +67,12 @@ yarn-debug.log*
 /storage/*
 !/storage/.keep
 /public/uploads
+
+# Railwork: Rust / Node / build outputs
+target/
+dist/
+vendor/
+*.wasm
+!.gitkeep
+.vfs-staging/
+packages/*/dist/

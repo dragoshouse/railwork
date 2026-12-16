@@ -1,0 +1,30 @@
+[package]
+name = "railwork-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Statically linked CRuby core for Railwork (wasm32-wasip1)"
+publish = false
+
+[lib]
+name = "railwork_core"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[features]
+# Defines the env.host_* imports in Rust (pure-Rust crypto, in-memory KV/Queue,
+# WASI-backed stdio/time/random) instead of leaving them as host imports.
+# Used when running the module standalone under wasmtime/Wizer without JS imports.
+host-stubs = []
+
+[dependencies]
+aes = "0.8"
+aes-gcm = "0.10"
+bson = { version = "2", default-features = false }
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+md-5 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
