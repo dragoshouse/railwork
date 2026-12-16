@@ -1,0 +1,33 @@
+Railwork v0.2 local verification | 2026-12-16 | CRuby 3.3.3 | workerd on Windows x64
+Baseline: verify-v0.1-baseline.log (unchanged)
+Snapshot: 11,532,141 bytes; SHA-256: f3f6172312238b56d4e75e49bfbf3c18db2c32d255736542a110416c74334214
+1. cargo run -p xtask -- codegen --check: PASS
+2. cargo test --workspace: 37 passed
+3. cargo run -p railwork-cli -- doctor --app examples/rails-api-full --json: ok=true; transitive nokogiri warning (not staged)
+4. cargo run -p railwork-cli -- build --app examples/rails-api-full --target cloudflare --out dist/rails-api-full: PASS
+   Fresh managed cache: ruby.wasm, Binaryen and Wizer downloaded and checked against pinned SHA-256.
+   Plain .env intentionally rejected; .env.local and config/master.key byte canaries absent; .env.example control present.
+5. node examples/rails-api-full/verify.mjs --dist dist/rails-api-full: PASS
+
+Additional checks: TypeScript typecheck, ABI golden wire tests in Rust, Ruby and TypeScript, Ruby syntax,
+five gem packages built, D1/PostgreSQL/MongoDB scaffolds generated and Svelte compiled.
+Local D1 is served by Miniflare; PostgreSQL, MongoDB and Firebase are simulated upstreams.
+Header-derived bindgen mode and remote emitters were not verified.
+
+[audit] wasm: dist/rails-api-full/railwork.wasm (11.00 MiB)
+[audit] total imports=18, asyncify imports=0
+[workerd] cold start samples=[11.000, 12.000, 12.000] ms, median=12.000ms (assert < 25 ms, target < 15 ms for pre-compiled V8 isolates)
+[workerd] String runtime ENV in Ruby; no secrets in Wasm: PASS
+[workerd] GET /health -> 200 (coldStart=10.000ms, warm=28.40ms, ruby=3.3.3)
+[workerd] D1 typed params + atomic batch commit + SELECT: PASS
+[workerd] PostgreSQL SCRAM-SHA-256 + Extended Query CRUD: PASS
+[workerd] Concurrent JSPI D1/PostgreSQL: 10/10 exact responses from the same isolate
+[workerd] Mongoid OP_MSG + Rust BSON CRUD: PASS
+[workerd] Firebase RS256 Auth + Firestore + RTDB: PASS
+[workerd] JSPI API: {"suspending":"function","promising":"function"}, queued jobs=1
+[workerd] Native queue batch: failed job retried, successful job acknowledged, no public route
+[workerd] Crypto + KV Cache + ActiveJob Queue: PASS
+[workerd] Isolate wasmLinear=14.94 MB + jsHeapUsed=5.05 MB = 19.99 MB (budget < 128 MB)
+[workerd] host diagnostics (informational, not budgeted): workerd.exe WorkingSet=114.30 MB, PeakWorkingSet=136.22 MB
+
+ALL RAILWORK PHASE 2 WORKERD E2E VERIFICATIONS PASSED!

@@ -18,7 +18,12 @@ cargo run -p railwork-cli -- build --app examples/rails-api-full --target cloudf
 node examples/rails-api-full/verify.mjs --dist dist/rails-api-full
 ```
 
-## Verified v0.1 reference
+## Local verification
+
+The [v0.2 verification run](examples/rails-api-full/verify-v0.2-workerd.log) passed the full gate on workerd:
+**11.00 MiB** Wasm, **12 ms** median startup, and **19.99 MB** estimated isolate memory.
+
+### v0.1 reference
 
 The [v0.1 verification log](examples/rails-api-full/verify-v0.1-baseline.log) records **10.89 MiB** Wasm, **8 ms** median cold startup (three local workerd isolates) and **19.79 MB** estimated isolate RAM. These are fixture measurements, not production guarantees. The local harness uses D1 with Miniflare and simulated PostgreSQL, MongoDB, and Firebase upstreams.
 
