@@ -6,7 +6,6 @@
 #  - Disables file reloader, eager loads app code, disables Rack::Sendfile
 #  - Wires ActiveSupport::Cache::RailworkStore (Railwork::KV)
 #  - Wires ActiveJob::QueueAdapters::RailworkAdapter (Railwork::Queue)
-#  - Mounts Railwork::QueueMiddleware at /_railwork/queue
 #  - Registers railwork_postgresql (and aliases postgresql inside Wasm)
 
 module Railwork
@@ -34,9 +33,6 @@ module Railwork
     end
     if cfg.respond_to?(:middleware)
       cfg.middleware.delete(Rack::Sendfile) if defined?(Rack::Sendfile)
-      if defined?(Railwork::QueueMiddleware)
-        cfg.middleware.use(Railwork::QueueMiddleware)
-      end
     end
   end
 end

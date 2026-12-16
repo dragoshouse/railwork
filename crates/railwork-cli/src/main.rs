@@ -29,7 +29,7 @@ enum Commands {
         /// Application directory containing config.ru
         #[arg(long, default_value = ".")]
         app: PathBuf,
-        /// Target deployment platform
+        /// Supported: Cloudflare Workers (D1/PostgreSQL). Other emitters are experimental.
         #[arg(long, value_enum, default_value = "cloudflare")]
         target: DeployTarget,
         /// Database adapter override (pass `d1` to emit a D1 binding)
@@ -154,6 +154,9 @@ fn build_app(
     skip_cargo: bool,
     skip_wizer: bool,
 ) -> Result<(), String> {
+    if target != DeployTarget::Cloudflare {
+        eprintln!("railwork: warning: {target:?} is experimental; only Cloudflare Workers (D1/PostgreSQL) is supported");
+    }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let app_dir = if app.is_absolute() { app.to_path_buf() } else { cwd.join(app) };
     let out_dir = if out.is_absolute() { out.to_path_buf() } else { cwd.join(out) };

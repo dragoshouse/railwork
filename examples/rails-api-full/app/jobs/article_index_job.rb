@@ -16,6 +16,8 @@ class ArticleIndexJob
   end
 
   def perform(article_id, title)
+    raise ArgumentError, "article ID required" unless article_id.is_a?(Integer) && article_id.positive?
+
     cache = RailsApiFull.cache
     cache.write("indexed:article:#{article_id}", { "id" => article_id, "title" => title, "indexed" => true }, expires_in: 300)
     { "indexed" => article_id, "title" => title }

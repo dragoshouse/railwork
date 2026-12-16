@@ -1,0 +1,25 @@
+# Railwork v0.1 pre-release baseline - 2026-12-16
+# Target: Cloudflare Workers / local workerd; real local D1 and simulated external services.
+# Build: cargo run -p railwork-cli -- build --app examples/rails-api-full --target cloudflare --out dist/rails-api-full
+# Verify: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full
+# Original gates retained: Wasm <25 MiB, median cold start <25 ms, linear memory <75 MB, combined isolate estimate <128 MB.
+# Additional fixture run passed on this same Wasm: plain dotenv build rejected; .env.local and config/master.key absent; safe dotenv template present.
+# Wasm SHA-256: a71cc367a3169b1eac440574778ecff71bc12a23759b70e7c80d8413265a2081
+
+[audit] wasm: dist/rails-api-full/railwork.wasm (10.89 MiB)
+[audit] total imports=18, asyncify imports=0
+[workerd] cold start samples=[7.000, 8.000, 9.000] ms, median=8.000ms (assert < 25 ms, target < 15 ms for pre-compiled V8 isolates)
+[workerd] String runtime ENV in Ruby; no secrets in Wasm: PASS
+[workerd] GET /health -> 200 (coldStart=8.000ms, warm=11.56ms, ruby=3.3.3)
+[workerd] D1 typed params + atomic batch commit + SELECT: PASS
+[workerd] PostgreSQL SCRAM-SHA-256 + Extended Query CRUD: PASS
+[workerd] Concurrent JSPI D1/PostgreSQL: 10/10 exact responses from the same isolate
+[workerd] Mongoid OP_MSG + Rust BSON CRUD: PASS
+[workerd] Firebase RS256 Auth + Firestore + RTDB: PASS
+[workerd] JSPI API: {"suspending":"function","promising":"function"}, queued jobs=1
+[workerd] Native queue batch: failed job retried, successful job acknowledged, no public route
+[workerd] Crypto + KV Cache + ActiveJob Queue: PASS
+[workerd] Isolate wasmLinear=14.81 MB + jsHeapUsed=4.97 MB = 19.79 MB (budget < 128 MB)
+[workerd] host diagnostics (informational, not budgeted): workerd.exe WorkingSet=113.00 MB, PeakWorkingSet=136.98 MB
+
+ALL RAILWORK PHASE 2 WORKERD E2E VERIFICATIONS PASSED!

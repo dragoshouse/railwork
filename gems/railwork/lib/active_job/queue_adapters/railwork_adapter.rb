@@ -3,55 +3,27 @@
 require "json"
 
 module Railwork
-  # Rack middleware handling edge queue consumer HTTP callbacks at `/_railwork/queue`.
-  class QueueMiddleware
-    QUEUE_PATH = "/_railwork/queue"
-
+  # Called only by the dedicated internal Wasm queue export, never by Rack.
+  module QueueRunner
     class << self
       attr_accessor :consumer
-    end
 
-    def initialize(app)
-      @app = app
-    end
+      def run(payload)
+        job = JSON.parse(payload)
+        unless job.is_a?(Hash) && job["job_class"].is_a?(String)
+          return [500, "invalid job payload"]
+        end
 
-    def call(env)
-      if env["REQUEST_METHOD"] == "POST" && env["PATH_INFO"] == QUEUE_PATH
-        return handle_queue_invocation(env)
-      end
-
-      @app.call(env)
-    end
-
-    private
-
-    def handle_queue_invocation(env)
-      raw = env["rack.input"].respond_to?(:read) ? env["rack.input"].read.to_s : env["rack.input"].to_s
-      payload = JSON.parse(raw)
-      messages = payload.is_a?(Hash) && payload.key?("messages") ? Array(payload["messages"]) : [payload]
-      results = messages.map { |msg| dispatch_job(msg) }
-      body = JSON.generate({ "ok" => true, "processed" => results.length, "results" => results })
-      [200, { "content-type" => "application/json; charset=utf-8" }, [body]]
-    rescue StandardError => e
-      err = JSON.generate({ "ok" => false, "error" => "#{e.class}: #{e.message}" })
-      [500, { "content-type" => "application/json; charset=utf-8" }, [err]]
-    end
-
-    def dispatch_job(msg)
-      job_data = msg.is_a?(Hash) && msg.key?("body") ? msg["body"] : msg
-      job_data = JSON.parse(job_data) if job_data.is_a?(String)
-      if defined?(ActiveJob::Base) && ActiveJob::Base.respond_to?(:execute)
-        ActiveJob::Base.execute(job_data)
-        { "job_class" => job_data["job_class"], "status" => "executed" }
-      elsif self.class.consumer
-        self.class.consumer.call(job_data)
-      elsif job_data.is_a?(Hash) && job_data["job_class"]
-        klass = Object.const_get(job_data["job_class"])
-        args = Array(job_data["arguments"])
-        res = klass.new.perform(*args)
-        { "job_class" => job_data["job_class"], "result" => res }
-      else
-        { "status" => "ignored" }
+        if consumer
+          consumer.call(job)
+        elsif defined?(ActiveJob::Base) && ActiveJob::Base.respond_to?(:execute)
+          ActiveJob::Base.execute(job)
+        else
+          return [500, "no job consumer configured"]
+        end
+        [200, "ok"]
+      rescue StandardError => e
+        [500, "#{e.class}: #{e.message}"]
       end
     end
   end

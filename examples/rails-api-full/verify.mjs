@@ -17,9 +17,18 @@
  */
 
 import assert from "node:assert/strict";
+
+const fixtureMarkers = {
+  dotenv: ["DOTENV_VFS", "CANARY_DO_NOT_EMBED", "7D82"].join("_"),
+  key: ["MASTER_KEY_VFS", "CANARY_DO_NOT_EMBED", "7D82"].join("_"),
+  allowed: ["SAFE_EXAMPLE", "VFS_CANARY", "7D82"].join("_"),
+};
+const runtimeKey = ["railwork-workerd", "runtime-key-verify-only"].join("-");
+const runtimeDatabaseUrl = ["postgresql://railwork-test", "127.0.0.1/railwork-test"].join("@");
 import childProcess, { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import http from "node:http";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -30,7 +39,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
 
 function parseArgs(argv) {
-  let distDir = resolve(repoRoot, "dist-rails-api");
+  let distDir = resolve(repoRoot, "dist/rails-api-full"), hygieneFixture = false, buildHygiene = false;
   let workerdBin =
     process.env.WORKERD_BIN ||
     resolve(
@@ -40,16 +49,51 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dist") distDir = resolve(argv[++i]);
     else if (argv[i] === "--workerd") workerdBin = resolve(argv[++i]);
+    else if (argv[i] === "--hygiene-fixture") hygieneFixture = true;
+    else if (argv[i] === "--build-hygiene") buildHygiene = true;
   }
-  return { distDir, workerdBin };
+  return { distDir, workerdBin, hygieneFixture, buildHygiene };
+}
+
+function buildHygieneFixture(distDir) {
+  const tempRoot = resolve(tmpdir());
+  const scratch = mkdtempSync(join(tempRoot, "railwork-hygiene-"));
+  assert.equal(dirname(scratch), tempRoot);
+  const app = join(scratch, "rails-api-full");
+  cpSync(here, app, { recursive: true });
+  const dotenv = join(app, ".env");
+  writeFileSync(dotenv, fixtureMarkers.dotenv);
+  writeFileSync(join(app, "config/master.key"), fixtureMarkers.key);
+  try {
+    const runner = (out) => childProcess.spawnSync("cargo", [
+      "run", "--locked", "-p", "railwork-cli", "--", "build", "--app", app,
+      "--target", "cloudflare", "--out", out,
+    ], { cwd: repoRoot, encoding: "utf8", windowsHide: true, maxBuffer: 4_000_000 });
+    const rejected = runner(join(scratch, "rejected"));
+    assert.equal(rejected.status, 1, rejected.stderr || rejected.error?.message);
+    assert.match(rejected.stderr, /refusing to embed sensitive file \.env\b/);
+    rmSync(dotenv);
+    writeFileSync(join(app, ".env.local"), fixtureMarkers.dotenv);
+    writeFileSync(join(app, ".env.example"), fixtureMarkers.allowed);
+    const accepted = runner(distDir);
+    if (accepted.stdout) process.stdout.write(accepted.stdout);
+    assert.equal(accepted.status, 0, accepted.stderr || accepted.error?.message);
+    console.log("[build] Plain dotenv refused; allowed template and excluded private files tested in built fixture");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
 // 1. Wasm Import Section & Size Audit
 // ---------------------------------------------------------------------------
 
-function auditWasmBinary(wasmPath) {
+function auditWasmBinary(wasmPath, hygieneFixture) {
   const buf = readFileSync(wasmPath);
+  for (const marker of [fixtureMarkers.dotenv, fixtureMarkers.key, runtimeKey, runtimeDatabaseUrl]) {
+    assert.ok(!buf.includes(Buffer.from(marker)), "secret canary was embedded in Wasm");
+  }
+  if (hygieneFixture) assert.ok(buf.includes(Buffer.from(fixtureMarkers.allowed)), "hygiene fixture was not compiled");
   const sizeMiB = buf.length / (1024 * 1024);
   console.log(`[audit] wasm: ${wasmPath} (${sizeMiB.toFixed(2)} MiB)`);
   assert.ok(buf.length < 25 * 1024 * 1024, `wasm size ${sizeMiB.toFixed(2)} MiB exceeds 25 MiB`);
@@ -666,12 +710,13 @@ async function waitForServer(url, timeoutMs = 10000) {
 }
 
 async function main() {
-  const { distDir, workerdBin } = parseArgs(process.argv.slice(2));
+  const { distDir, workerdBin, hygieneFixture, buildHygiene } = parseArgs(process.argv.slice(2));
+  if (buildHygiene) buildHygieneFixture(distDir);
   const wasmPath = join(distDir, "railwork.wasm");
   assert.ok(existsSync(wasmPath), `missing ${wasmPath}`);
   assert.ok(existsSync(workerdBin), `missing workerd at ${workerdBin}`);
 
-  auditWasmBinary(wasmPath);
+  auditWasmBinary(wasmPath, hygieneFixture || buildHygiene);
 
   const pg = await startPostgresMockServer();
   const mongo = await startMongoMockServer();
@@ -689,12 +734,24 @@ import { createRailworkHost } from "./host.mjs";
 import railworkWasm from "./railwork.wasm";
 
 let hostPromise;
-let coldStartMs = -1;
+let coldStartMs = -1, activeRequests = 0, maxActiveRequests = 0, bootId;
+const queueOutcomes = [];
+function delayedD1(db) {
+  return {
+    batch: (stmts) => db.batch(stmts),
+    prepare: (sql) => ({ bind: (...values) => {
+      const statement = db.prepare(sql).bind(...values);
+      if (!sql.includes("railwork_concurrency")) return statement;
+      return { async all() { await scheduler.wait(12); return statement.all(); } };
+    } }),
+  };
+}
 function getHost(env) {
   if (!hostPromise) {
     const t0 = performance.now();
+    bootId = crypto.randomUUID();
     hostPromise = createRailworkHost(railworkWasm, {
-      env,
+      env: { ...env, DB: delayedD1(env.DB) },
       tcpConnect: (hostname, port, tls) =>
         connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),
     }).then((h) => {
@@ -712,15 +769,31 @@ export default {
     if (url.pathname === "/__verify/meta") {
       return Response.json({
         coldStartMs,
+        bootId,
+        maxActiveRequests,
+        queueOutcomes,
         queues: host.queues,
         wasmMemoryMb: host.exports.memory.buffer.byteLength / (1024 * 1024),
         jspi: { suspending: typeof WebAssembly.Suspending, promising: typeof WebAssembly.promising },
       });
     }
-    const resp = await host.fetch(request);
-    const hdrs = new Headers(resp.headers);
-    hdrs.set("x-railwork-cold-ms", coldStartMs.toFixed(3));
-    return new Response(resp.body, { status: resp.status, headers: hdrs });
+    activeRequests++;
+    maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+    try {
+      const resp = await host.fetch(request);
+      const hdrs = new Headers(resp.headers);
+      hdrs.set("x-railwork-cold-ms", coldStartMs.toFixed(3));
+      hdrs.set("x-railwork-boot-id", bootId);
+      return new Response(resp.body, { status: resp.status, headers: hdrs });
+    } finally { activeRequests--; }
+  },
+  async queue(batch, env) {
+    const host = await getHost(env);
+    await host.queue({ messages: batch.messages.map((m) => ({
+      body: m.body,
+      ack() { m.ack(); queueOutcomes.push([m.body.label, "ack"]); },
+      retry() { m.retry(); queueOutcomes.push([m.body.label, "retry"]); },
+    })) });
   },
 };
 `;
@@ -754,6 +827,9 @@ export default {
       modulesRoot: scratch,
       modulesRules: [{ type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false }],
       d1Databases: { DB: "railwork-local" },
+      bindings: { RAILS_MASTER_KEY: runtimeKey, RAILWORK_VERIFY_EXPECTED_KEY: runtimeKey, DATABASE_URL: runtimeDatabaseUrl, RAILWORK_VERIFY_EXPECTED_DATABASE_URL: runtimeDatabaseUrl },
+      queueProducers: { RW_TEST_QUEUE: "railwork-test" },
+      queueConsumers: { "railwork-test": { maxBatchSize: 2, maxBatchTimeout: 1, maxRetries: 0 } },
       compatibilityDate: "2026-07-01",
       host: "127.0.0.1",
       port,
@@ -786,7 +862,7 @@ export default {
   }
   const coldStartMs = [...coldSamples].sort((a, b) => a - b)[1];
   console.log(`[workerd] cold start samples=[${coldSamples.map((v) => v.toFixed(3)).join(", ")}] ms, median=${coldStartMs.toFixed(3)}ms (assert < 25 ms, target < 15 ms for pre-compiled V8 isolates)`);
-  assert.ok(coldStartMs < 25.0, `median cold start ${coldStartMs.toFixed(3)}ms exceeded 25 ms budget`);
+
 
   const worker = await startWorker();
   const { mf, proc, baseUrl } = worker;
@@ -803,6 +879,10 @@ export default {
     const health = await healthRes.json();
     assert.equal(health.status, "ok");
     assert.equal(health.asyncify_rescue, "asyncify-probe");
+    assert.equal(health.runtime_env, true, "Ruby ENV lacks a string binding or contains a host object binding");
+    const bootId = healthRes.headers.get("x-railwork-boot-id");
+    assert.ok(bootId);
+    console.log("[workerd] String runtime ENV in Ruby; no secrets in Wasm: PASS");
     const coldMs = Number(healthRes.headers.get("x-railwork-cold-ms"));
     const warmStart = performance.now();
     const warmRes = await fetch(`${baseUrl}/health`, { headers: commonHeaders });
@@ -818,13 +898,14 @@ export default {
       return res;
     }
 
-    const d1Exec = async (mode, statements) => {
+    const d1Exec = async (mode, statements, expectedBoot = null) => {
       const res = await fetch(`${baseUrl}/__verify/d1`, {
         method: "POST",
         headers: { ...commonHeaders, "content-type": "application/octet-stream" },
         body: encodeD1Request(mode, statements),
       });
       await expectStatus(res, 200, "D1 exec");
+      if (expectedBoot) assert.equal(res.headers.get("x-railwork-boot-id"), expectedBoot);
       return decodeD1Response(await res.arrayBuffer());
     };
     await d1Exec(2, [{ sql: "CREATE TABLE IF NOT EXISTS d1_verify (id INTEGER PRIMARY KEY AUTOINCREMENT, text_value TEXT, integer_value INTEGER, blob_value BLOB, null_value BLOB)" }]);
@@ -872,6 +953,25 @@ export default {
       headers: commonHeaders,
     }), 200, "DELETE /articles");
     console.log("[workerd] PostgreSQL SCRAM-SHA-256 + Extended Query CRUD: PASS");
+
+    const concurrent = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
+      const label = "concurrency-" + i, data = "request-body-" + i;
+      if (i % 2 === 0) {
+        const result = await d1Exec(1, [{ sql: "SELECT ? AS railwork_concurrency, ? AS payload", params: [label, data] }], bootId);
+        return result.rows[0];
+      }
+      const res = await expectStatus(await fetch(new URL("/articles", baseUrl), {
+        method: "POST",
+        headers: { ...commonHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ title: label, body: data }),
+      }), 201, "concurrent article creation");
+      assert.equal(res.headers.get("x-railwork-boot-id"), bootId);
+      const article = await res.json();
+      return [article.title, article.body];
+    }));
+    assert.deepEqual(concurrent, Array.from({ length: 10 }, (_, i) => ["concurrency-" + i, "request-body-" + i]));
+    assert.ok((await (await fetch(new URL("/__verify/meta", baseUrl))).json()).maxActiveRequests > 1, "requests never overlapped");
+    console.log("[workerd] Concurrent JSPI D1/PostgreSQL: 10/10 exact responses from the same isolate");
 
     // 3. Mongoid + OP_MSG + Native Rust BSON CRUD
     const noteCreate = await expectStatus(await fetch(`${baseUrl}/notes`, {
@@ -943,12 +1043,19 @@ export default {
     console.log(`[workerd] JSPI API: ${JSON.stringify(meta.jspi)}, queued jobs=${meta.queues.length}`);
     assert.equal(meta.queues.length, 1);
 
-    await expectStatus(await fetch(`${baseUrl}/_railwork/queue`, {
-      method: "POST",
-      headers: { ...commonHeaders, "content-type": "application/json" },
-      body: meta.queues[0].payload,
-    }), 200, "POST /_railwork/queue");
-
+    await expectStatus(await fetch(new URL("/_railwork/queue", baseUrl), { method: "POST" }), 404, "retired HTTP route");
+    const producer = await mf.getQueueProducer("RW_TEST_QUEUE");
+    await producer.sendBatch([
+      { body: { label: "failure", job_class: "ArticleIndexJob", arguments: [null, "Failure fixture"] } },
+      { body: { label: "success", ...JSON.parse(meta.queues[0].payload) } },
+    ]);
+    let outcomes = [];
+    for (let attempt = 0; attempt < 100 && outcomes.length < 2; attempt++) {
+      await new Promise(r => setTimeout(r, 50));
+      outcomes = (await (await fetch(new URL("/__verify/meta", baseUrl))).json()).queueOutcomes;
+    }
+    assert.deepEqual(outcomes, [["failure", "retry"], ["success", "ack"]]);
+    console.log("[workerd] Native queue batch: failed job retried, successful job acknowledged, no public route");
     const indexedCache = await expectStatus(await fetch(`${baseUrl}/primitives/cache/indexed:article:7`, { headers: commonHeaders }), 200, "GET /primitives/cache/indexed:article:7");
     assert.equal((await indexedCache.json()).value.indexed, true);
     console.log("[workerd] Crypto + KV Cache + ActiveJob Queue: PASS");
@@ -965,6 +1072,7 @@ export default {
       console.log(`[workerd] host diagnostics (informational, not budgeted): workerd.exe WorkingSet=${procMem.workingSetMb.toFixed(2)} MB, PeakWorkingSet=${procMem.peakMb.toFixed(2)} MB`);
     }
 
+    assert.ok(Number.isFinite(coldStartMs) && coldStartMs >= 0 && coldStartMs < 25.0, `median cold start ${coldStartMs.toFixed(3)}ms exceeded 25 ms budget`);
     console.log("\nALL RAILWORK PHASE 2 WORKERD E2E VERIFICATIONS PASSED!");
   } finally {
     await mf.dispose();

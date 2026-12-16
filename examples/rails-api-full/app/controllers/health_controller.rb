@@ -12,6 +12,7 @@ module RailsApiFull
       end
       body = JSON.generate({
         "status" => "ok",
+        "runtime_env" => RailsApiFull.runtime_binding_check,
         "ruby" => RUBY_VERSION,
         "platform" => RUBY_PLATFORM,
         "asyncify_rescue" => rescued,

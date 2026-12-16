@@ -2,7 +2,7 @@
 //!
 //! Responsibilities:
 //!  1. Link prebuilt static CRuby (`libruby.a` / `libruby-static.a`) for
-//!     `wasm32-wasip1` using direct `rust-lld` arguments (never `-Wl,`).
+//!     `wasm32-wasip1` using direct `rust-lld` arguments.
 //!  2. Optionally compile `c/asyncify_rt.c` when `RAILWORK_COMPILE_ASYNCIFY_C=1`
 //!     and `WASI_SDK_PATH` are provided.
 //!  3. Pack `$RAILWORK_VFS_DIR` + workspace `gems/railwork/lib` into
@@ -14,6 +14,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../vfs_policy.rs"]
+mod vfs_policy;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=RAILWORK_LIBRUBY_DIR");
     println!("cargo:rerun-if-env-changed=RAILWORK_VFS_DIR");
@@ -22,6 +25,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RAILWORK_COMPILE_ASYNCIFY_C");
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
     println!("cargo:rerun-if-changed=c/asyncify_rt.c");
+    println!("cargo:rerun-if-changed=../vfs_policy.rs");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR set by cargo"));
     let target = env::var("TARGET").unwrap_or_default();
@@ -237,19 +241,25 @@ fn collect_vfs_entries() -> BTreeMap<String, PathBuf> {
 }
 
 fn walk(root: &Path, dir: &Path, mount: &str, out: &mut BTreeMap<String, PathBuf>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        .unwrap_or_else(|e| panic!("cannot inspect VFS directory {}: {e}", dir.display()));
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type().expect("inspect VFS entry");
+        let rel = path.strip_prefix(root).expect("VFS entry under mount");
+        let rel_fwd = rel.to_string_lossy().replace('\\', "/");
+        let vfs_path = format!("{}{}", mount, rel_fwd);
+        if kind.is_symlink()
+            || !vfs_policy::allow(vfs_path.trim_start_matches('/'), kind.is_dir())
+                .unwrap_or_else(|e| panic!("{e}"))
+        {
+            continue;
+        }
+        if kind.is_dir() {
             walk(root, &path, mount, out);
-        } else if path.is_file() {
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            let rel_fwd = rel.to_string_lossy().replace('\\', "/");
-            let vfs_path = format!("{}{}", mount, rel_fwd);
+        } else if kind.is_file() {
             out.insert(vfs_path, path);
         }
     }

@@ -28,6 +28,10 @@ export interface RailworkQueueBinding {
   send(message: unknown): Promise<void>;
 }
 
+export interface RailworkQueueBatch {
+  readonly messages: ReadonlyArray<{ body: unknown; ack(): void; retry(): void }>;
+}
+
 export interface RailworkHostOptions {
   tcpConnect?: (host: string, port: number, tls: boolean) => WinterCGSocket | Promise<WinterCGSocket> | null | undefined;
   env?: Record<string, unknown>;

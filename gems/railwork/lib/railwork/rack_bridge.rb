@@ -19,6 +19,9 @@ module Railwork
 
       # Entry point called from Rust on every request.
       def dispatch(method, path, query, headers, body)
+        if normalize_path(path) == "/_railwork/queue"
+          return [404, [["content-type", "text/plain; charset=utf-8"]], "Not found"]
+        end
         if @app.nil?
           msg = @boot_error ? "Railwork: boot error: #{@boot_error}" : "Railwork: no Rack app loaded"
           return [404, [["content-type", "text/plain; charset=utf-8"]], msg]
@@ -31,6 +34,17 @@ module Railwork
         chunks = collect_body(resp_body)
 
         [status.to_i, flat_headers, chunks.join]
+      ensure
+        if defined?(Railwork::TCPSocket) && Railwork::TCPSocket.respond_to?(:close_all!)
+          Railwork::TCPSocket.close_all!
+        end
+      end
+
+      def dispatch_job(payload)
+        return [500, "Railwork: application unavailable"] unless @app
+        return [500, "Railwork: no job runner loaded"] unless defined?(Railwork::QueueRunner)
+
+        Railwork::QueueRunner.run(payload)
       ensure
         if defined?(Railwork::TCPSocket) && Railwork::TCPSocket.respond_to?(:close_all!)
           Railwork::TCPSocket.close_all!

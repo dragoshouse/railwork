@@ -1,7 +1,7 @@
-// Railwork WinterCG JSPI host (< 105 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
-import type { RailworkHostOptions, WinterCGSocket } from "./jspi.js";
-export type { RailworkHostOptions, WinterCGSocket, RailworkKVBinding, RailworkQueueBinding } from "./jspi.js";
-type Exports = { memory: WebAssembly.Memory; railwork_alloc: (n: number) => number; railwork_dealloc: (p: number, n: number) => void; railwork_dispatch: (p: number, n: number) => bigint; railwork_bootstrap?: () => void };
+// Railwork WinterCG JSPI host (< 130 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
+import type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket } from "./jspi.js";
+export type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket, RailworkKVBinding, RailworkQueueBinding } from "./jspi.js";
+type Exports = { memory: WebAssembly.Memory; railwork_alloc: (n: number) => number; railwork_dealloc: (p: number, n: number) => void; railwork_dispatch: (p: number, n: number) => bigint; railwork_bootstrap: () => void; railwork_set_env: (p: number, n: number) => number; railwork_dispatch_queue: (p: number, n: number) => bigint };
 type Sock = { s: WinterCGSocket; r: ReadableStreamDefaultReader<Uint8Array>; w: WritableStreamDefaultWriter<Uint8Array>; q: Uint8Array };
 const enc = new TextEncoder(), dec = new TextDecoder();
 const susp = <T extends (...a: any[]) => any>(fn: T): T => (typeof WebAssembly.Suspending === "function" ? (new WebAssembly.Suspending(fn) as unknown as T) : fn);
@@ -77,15 +77,43 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   };
   const wasi = new Proxy({}, { get: (_t, k) => ({ random_get: (p: number, n: number) => host.host_random_bytes(p, n), fd_write: (fd: number, iovs: number, n: number, w: number) => { const dv = new DataView(mem.buffer); let tot = 0; for (let i = 0; i < n; i++) { host.host_fd_write(fd, dv.getUint32(iovs + i * 8, true), dv.getUint32(iovs + i * 8 + 4, true)); tot += dv.getUint32(iovs + i * 8 + 4, true); } dv.setUint32(w, tot, true); return 0; }, proc_exit: host.host_proc_exit } as Record<string, (...a: any[]) => number>)[k as string] ?? (() => 52) }) as unknown as WebAssembly.ModuleImports;
   const inst = source instanceof WebAssembly.Module ? await WebAssembly.instantiate(source, { env: host, wasi_snapshot_preview1: wasi }) : (await WebAssembly.instantiate(source as BufferSource, { env: host, wasi_snapshot_preview1: wasi })).instance;
-  ex = inst.exports as unknown as Exports; mem = ex.memory; ex.railwork_bootstrap?.(); const dispatch = prom(ex.railwork_dispatch);
+  ex = inst.exports as unknown as Exports; mem = ex.memory;
+  const input = (frame: Uint8Array) => { const p = ex.railwork_alloc(frame.length); if (!p) throw new Error("Railwork allocation failed"); bytes(p, frame.length).set(frame); return p; };
+  const vars = Object.entries(opts.env ?? {}).filter(([k, v]) => typeof v === "string" && k.length > 0 && !/[=\0]/.test(k) && !v.includes("\0"));
+  const envFrame = enc.encode(vars.map(([k, v]) => k + "\0" + v + "\0").join(""));
+  if (envFrame.length) {
+    const p = input(envFrame);
+    try { if (ex.railwork_set_env(p, envFrame.length) !== 0) throw new Error("Railwork environment initialization failed"); }
+    finally { bytes(p, envFrame.length).fill(0); ex.railwork_dealloc(p, envFrame.length); envFrame.fill(0); }
+  }
+  await prom(ex.railwork_bootstrap)();
+  const dispatch = prom(ex.railwork_dispatch), dispatchJob = prom(ex.railwork_dispatch_queue);
+  let lock = Promise.resolve();
+  const call = async (run: typeof dispatch, frame: Uint8Array) => {
+    const previous = lock; let release!: () => void;
+    lock = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      const p = input(frame);
+      let packed: bigint; try { packed = await run(p, frame.length); } finally { ex.railwork_dealloc(p, frame.length); }
+      if (!packed) throw new Error("Railwork returned an empty frame");
+      const rp = Number(packed >> 32n), rl = Number(packed & 0xffffffffn);
+      try { return decFrame(copy(rp, rl), false); } finally { ex.railwork_dealloc(rp, rl); }
+    } finally { release(); }
+  };
   const fetch = async (req: Request): Promise<Response> => {
     const u = new URL(req.url), hdrs: Array<[string, string]> = []; req.headers.forEach((v, k) => hdrs.push([k, v]));
-    const frame = encReq(req.method, u.pathname, u.search.startsWith("?") ? u.search.slice(1) : u.search, hdrs, new Uint8Array(await req.arrayBuffer()));
-    const p = ex.railwork_alloc(frame.length); new Uint8Array(mem.buffer, p, frame.length).set(frame);
-    let packed = 0n; try { packed = await dispatch(p, frame.length); } finally { ex.railwork_dealloc(p, frame.length); }
-    const rp = Number(packed >> 32n), rl = Number(packed & 0xffffffffn), raw = new Uint8Array(mem.buffer, rp, rl).slice(); ex.railwork_dealloc(rp, rl);
-    const resp = decFrame(raw, false), rh = new Headers(); for (const [k, v] of resp.hdrs) rh.append(k, v);
+    const frame = encReq(req.method, u.pathname, u.search.slice(1), hdrs, new Uint8Array(await req.arrayBuffer()));
+    const resp = await call(dispatch, frame), rh = new Headers(); for (const [k, v] of resp.hdrs) rh.append(k, v);
     return new Response(resp.body as BodyInit, { status: resp.status, headers: rh });
   };
-  return { instance: inst, exports: ex, fetch, kv: memKv, queues: memQueues };
+  const queue = async (batch: RailworkQueueBatch) => {
+    for (const msg of batch.messages) {
+      let ok = false;
+      try { ok = (await call(dispatchJob, enc.encode(typeof msg.body === "string" ? msg.body : JSON.stringify(msg.body)))).status === 200; }
+      catch { /* Dispatch failures must be retried too. */ }
+      if (ok) msg.ack(); else msg.retry();
+    }
+  };
+  return { instance: inst, exports: ex, fetch, queue, kv: memKv, queues: memQueues };
 }

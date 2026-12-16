@@ -47,6 +47,11 @@ interface Options {
 
 const EXCLUDED_DIR_NAMES = new Set([
   "node_modules",
+  ".github",
+  "test",
+  "spec",
+  ".vfs-staging",
+  ".wrangler",
   ".git",
   "tmp",
   "log",
@@ -85,6 +90,7 @@ function printHelp(): void {
       "  --debug           build the core crate without --release",
       "  --skip-cargo      reuse an existing target/<target>/<profile> artifact",
       "  --skip-wizer      copy the raw artifact without snapshotting",
+      "  Supported target: Cloudflare Workers (D1/PostgreSQL)",
       "  --host-stubs      build with Rust-defined env.host_* stubs (required",
       "                    for wizer, which cannot provide custom JS imports)",
       "  --help            show this help",
@@ -221,7 +227,7 @@ function copyTree(
         walk(srcPath);
         continue;
       }
-      if (!shouldCopy(relPath, false)) {
+      if (!entry.isFile() || !shouldCopy(relPath, false)) {
         continue;
       }
       mkdirSync(dirname(destPath), { recursive: true });
@@ -233,6 +239,16 @@ function copyTree(
     walk(src);
   }
   return copied;
+}
+
+function packApp(relativePath: string, isDirectory: boolean): boolean {
+  if (isDirectory) return true;
+  const path = relativePath.toLowerCase(), name = path.split("/").at(-1)!;
+  if (path === "config/master.key" || (path.startsWith("config/credentials/") && name.endsWith(".key")) ||
+      (name.startsWith(".env.") && name !== ".env.example")) return false;
+  if (name === ".env" || name.endsWith(".key"))
+    throw new Error("refusing to embed sensitive file " + relativePath + "; use runtime environment bindings");
+  return true;
 }
 
 /**
@@ -350,12 +366,20 @@ function writeWorkerEntry(outDir: string): void {
     'import { createRailworkHost } from "./host/index.js";',
     'import railworkWasm from "./railwork.wasm";',
     "",
+    'import { connect } from "cloudflare:sockets";',
     "let hostPromise;",
+    "function getHost(env) {",
+    "  return hostPromise ??= createRailworkHost(railworkWasm, {",
+    "    env, kv: env?.RAILWORK_KV, queues: env?.RAILWORK_QUEUE ? { default: env.RAILWORK_QUEUE } : undefined,",
+    '    tcpConnect: (hostname, port, tls) => connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),',
+    "  });",
+    "}",
     "export default {",
-    "  async fetch(request) {",
-    "    hostPromise ??= createRailworkHost(railworkWasm);",
-    "    const host = await hostPromise;",
-    "    return host.fetch(request);",
+    "  async fetch(request, env) {",
+    "    return (await getHost(env)).fetch(request);",
+    "  },",
+    "  async queue(batch, env, _ctx) {",
+    "    await (await getHost(env)).queue(batch);",
     "  },",
     "};",
     "",
@@ -375,7 +399,7 @@ function main(): void {
 
   // 1. Application -> /app
   const appDest = join(stagingDir, "app");
-  const appFiles = copyTree(opts.appDir, appDest, () => true);
+  const appFiles = copyTree(opts.appDir, appDest, packApp);
   console.log(
     `  app:    ${appFiles} entries from ${opts.appDir} -> /app`,
   );

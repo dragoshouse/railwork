@@ -1,8 +1,9 @@
 # Railwork
 
 Railwork is a systems-level WebAssembly runtime for Ruby on Rails and Rack
-applications on V8 isolates (Cloudflare Workers / `workerd`, Vercel Edge,
-Netlify Edge, AWS Amplify). CRuby (`libruby.a`) is statically linked into a
+applications on V8 isolates. The supported production target is Cloudflare
+Workers with D1 and PostgreSQL. Vercel, Netlify and AWS Amplify emitters are
+experimental and have not been verified on live staging. CRuby (`libruby.a`) is statically linked into a
 single `wasm32-wasip1` binary together with a Rust core. There is no
 JavaScript Ruby shim, no browser WASI shim, and no JSON round-trip between
 JavaScript and Ruby.
@@ -14,7 +15,7 @@ V8 isolate (workerd / Vercel Edge / Node)
   |
   |  WinterCG Request / Response, WebAssembly.instantiate, crypto.getRandomValues
   v
-packages/host-wintercg (< 45 lines)  -- binds extern "C" host imports only
+packages/host-wintercg (< 130 lines)  -- binds extern "C" host imports only
   |
   |  railwork_alloc / railwork_dispatch / railwork_dealloc  (C ABI, binary frames)
   v
@@ -31,17 +32,16 @@ gems/railwork (Rack 3 bridge invoked via rb_funcallv)
 
 ### Why not `@ruby/wasm-wasi`?
 
-The `@ruby/wasm-wasi` npm package drives Ruby from JavaScript (`vm.eval`,
-proxy objects, `JS.global`). That adds a JS<->Ruby serialization tax on every
-call, prevents Wizer snapshotting of a warmed-up interpreter, and cannot run
-unchanged on edge runtimes that lack Node APIs. Railwork instead exports three
-C functions from the Wasm module and lets CRuby call host imports directly:
-
+Railwork uses a binary HTTP ABI instead of driving Ruby from JavaScript
+through proxy objects. CRuby calls host imports directly, and Wizer can
+pre-initialize the interpreter:
 | Export | Signature | Purpose |
 | --- | --- | --- |
 | `railwork_alloc` | `(len: usize) -> *mut u8` | allocate a linear-memory request buffer |
 | `railwork_dealloc` | `(ptr: *mut u8, len: usize)` | free a buffer from `railwork_alloc` |
 | `railwork_dispatch` | `(ptr: *const u8, len: usize) -> u64` | run one HTTP request; returns `(ptr << 32) \| len` of the response frame |
+| `railwork_set_env` | `(ptr, len) -> i32` | initialize runtime strings before application boot |
+| `railwork_dispatch_queue` | `(ptr, len) -> u64` | run one internal queue message and return a status frame |
 | `wizer.initialize` | `() -> ()` | build-time boot: `ruby_init`, register extensions, `rb_gc_compact()` |
 
 ## Binary ABI
@@ -67,7 +67,9 @@ Response frame (packed `(ptr << 32) | len` returned by `railwork_dispatch`):
 
 Response buffers are owned by the Wasm module; free them with
 `railwork_dealloc(ptr, len)` after copying the bytes out (`railwork_dispatch`
-always returns a fresh allocation, so concurrent frames are safe).
+returns a fresh allocation). Each VM processes a single dispatch at a time:
+the host holds a per-VM promise mutex through response-buffer release, and the
+Rust dispatcher returns 503 on re-entry.
 
 ## Virtual filesystem
 
@@ -87,6 +89,24 @@ implemented in Rust over the global allocator (`libc_stubs.rs`) because
 CRuby's shape tree requires a working `mmap` (`HAVE_MMAP` in the
 ruby.wasm build).
 
+The VFS omits non-runtime directories, dotenv variants and Rails credentials
+keys. A plain `.env` or unexpected `*.key` fails the build; a secret-free
+`.env.example` is allowed. Don't put literal credentials into tracked app config.
+
+Set `RAILS_MASTER_KEY` and `DATABASE_URL` as Cloudflare runtime bindings.
+Only string bindings are imported into Ruby `ENV` before application startup;
+D1, KV and Queue objects stay on the host. Wizer warms the interpreter without running config.ru or taking a snapshot
+of secrets. An app can optionally preload deterministic Ruby in
+config/railwork.preload.rb. Config.ru still runs after ENV injection unless
+the preload explicitly registers a fully constructed app with Railwork.run
+(the self-contained example does). Only do that when Rack construction needs
+no runtime bindings; read credentials and open clients in the runtime.
+
+
+Cloudflare queue events use a separate internal Wasm entrypoint rather than
+a public HTTP route. Jobs are individually acknowledged or retried; consumers
+should make their work idempotent because messages can be redelivered.
+
 ## Native extensions
 
 Ruby-visible modules registered at boot (`rb_define_module_function`):
@@ -101,49 +121,32 @@ Ruby-visible modules registered at boot (`rb_define_module_function`):
   `Railwork::Socket.send(fd, string) -> Integer`,
   `Railwork::Socket.recv(fd, maxlen) -> String`,
   `Railwork::Socket.close(fd) -> nil`.
-  Backed by `host_tcp_*` imports. Edge runtimes expose TCP only through the
-  async WinterCG `connect()` streams API, which cannot be driven from a
-  synchronous import; the host therefore accepts a caller-supplied
-  synchronous `socketFactory` (used by Node tests and local `workerd`
-  harnesses) and returns `ENOSYS (-2)` when none is provided. Async stream
-  sockets are out of scope for the Phase 1 synchronous ABI.
+  Backed by `host_tcp_*` imports. The Cloudflare emitter connects via `cloudflare:sockets`; JSPI suspends Ruby while the network operation completes.
 
 ## Production envelope (Cloudflare Workers target)
 
 | Budget | Limit | Target |
 | --- | --- | --- |
 | Isolate RAM | < 128 MB | 30-65 MB base footprint |
-| Cold start | < 10 ms | Wizer snapshot, warmed interpreter + compacted GC heap |
-| `.wasm` size | < 64 MiB | < 20 MB after stdlib pruning |
+| Median runtime cold start, local | < 25 ms | < 15 ms with a precompiled isolate |
+| `.wasm` size | < 25 MiB release gate | < 20 MiB after stdlib pruning |
 | Threads / FS / `fork` / `.so` | none | single-threaded `wasm32-wasip1`, VFS only |
 
 ## Building
 
-Prerequisites: Rust (`wasm32-wasip1` target), Node 20+ with pnpm 9, Wizer,
-and a prebuilt static CRuby for `wasm32-wasip1` (see "Prebuilt libruby"
-below).
+Prerequisites: Rust with the `wasm32-wasip1` target, Node 20+ with pnpm 9,
+Binaryen `wasm-opt`, Wizer, and a prebuilt static CRuby. Set
+`RAILWORK_LIBRUBY_DIR` to the archive's `usr/local/lib` before building.
 
-```powershell
-# 1. Fetch prebuilt libruby-static.a (ruby.wasm release, wasm32-wasip1)
-#    -> $env:RAILWORK_LIBRUBY_DIR = "C:\tools\ruby-wasm\usr\local\lib"
-#    -> $env:RAILWORK_WASI_SYSROOT = "C:\tools\ruby-wasm\usr\local\share\wasi-sysroot" (if present)
-
-# 2. Build the core crate
-cargo build --target wasm32-wasip1 --release -p railwork-core
-
-# 3. Freeze a warmed-up snapshot with Wizer (snapshot builds need the
-#    host-stubs feature so wasmtime can instantiate without JS imports)
-cargo build --target wasm32-wasip1 --release -p railwork-core --features host-stubs
-wizer target\wasm32-wasip1\release\railwork_core.wasm `
-  -o dist\railwork.wasm --allow-wasi
-
-# 4. Or drive the whole pipeline (stdlib pruning + VFS packing + cargo + wizer):
-pnpm install
-pnpm --filter @railwork/cli run build -- --app examples/v8-hello-rack
-
-# 5. Benchmark cold starts under Node (workerd: wrangler dev / workerd serve)
-pnpm run benchmark
+```sh
+rustup target add wasm32-wasip1
+pnpm install --frozen-lockfile
+pnpm --filter @railwork/host-wintercg run build
+cargo run --locked -p railwork-cli -- build --app examples/rails-api-full --out dist/rails-api-full
+node examples/rails-api-full/verify.mjs --dist dist/rails-api-full
 ```
+
+Pass `--wasm-opt` and `--wizer` if the executables are not on PATH.
 
 Environment variables understood by `crates/railwork-core/build.rs`:
 
@@ -169,62 +172,27 @@ rustup target add wasm32-wasip1
 cargo install wizer --locked   # or download a bytecodealliance/wizer release binary
 ```
 
-The archive contains `usr/local/lib/libruby-static.a` (21 MiB, CRuby 3.3.3)
-and the stdlib under `usr/local/lib/ruby/3.3.0/`. `build.rs` links either
-`libruby.a` or `libruby-static.a`. The resulting `railwork.wasm` is then
-frozen with Wizer as shown above. For an end-to-end build with your
-application packed into the VFS, use the CLI instead of invoking cargo by hand:
+The archive contains `usr/local/lib/libruby-static.a` and the Ruby stdlib
+under `usr/local/lib/ruby/3.3.0/`. The CLI links the archive and discovers
+the sibling stdlib automatically, or accepts an explicit `--stdlib` path.
 
-```bash
-RAILWORK_LIBRUBY_DIR=/opt/ruby-wasm/ruby-3.3-wasm32-unknown-wasip1-full/usr/local/lib \
-pnpm --filter @railwork/cli run build -- --app ./my-rails-app --stdlib /opt/ruby-wasm/ruby-3.3-wasm32-unknown-wasip1-full/usr/local/lib/ruby
-```
+## Asyncify and release checks
 
-## Known limitation: asyncify (exception unwinding)
-
-CRuby's wasm build implements `setjmp`/`longjmp` on top of Binaryen-style
-**asyncify** (`wasm/setjmp.c` in CRuby): capturing or restoring an execution
-context unwinds/rewinds the whole wasm stack through the entry point. The
-official `ruby.wasm` binary is linked with `--asyncify` for this reason and
-its runtime loop lives in the binary; hosts either provide the asyncify
-import functions (wasmtime does) or a JS asyncify runtime (the
-`@ruby/wasm-wasi` package does this in browsers/Node).
-
-Railwork's Phase 1 binary is linked **without** `--asyncify` and the
-WinterCG host stubs the asyncify imports as no-ops. Consequences, verified
-empirically against the ruby.wasm 3.3 `libruby-static.a`:
-
-- Instantiation and the C ABI work; the module links cleanly (~12 MiB with
-  stdlib embedded).
-- If any CRuby initializer raises during `ruby_init_loadpath`, exception
-  unwinding across C frames cannot complete under a plain JS host and boot
-  traps in the shape/id-table machinery. (With no-op asyncify stubs,
-  `ruby_init`'s tag handler cannot resume properly.)
-- Running the same binary under wasmtime (which implements the asyncify
-  host functions for wasi-libc) is the supported path for snapshot tests;
-  the `host-stubs` cargo feature (`crates/railwork-core/src/host_stubs.rs`)
-  defines the `env.host_*` imports in Rust via WASI so the module can be
-  instantiated by wasmtime/Wizer, which cannot provide custom JS imports.
-
-Next step for full workerd support: link with `--asyncify` and implement
-the asyncify entry-loop runtime in the JS host (as `@ruby/wasm-wasi` does),
-or deploy the Wizer-snapshotted artifact to a runtime with native asyncify
-support. Until then, treat exception-heavy workloads as requiring the
-wasmtime path.
-
-Verified locally (Windows, Node 22, wasmtime 24):
-`cargo test` 12/12, `cargo check --target wasm32-wasip1`, `pnpm -r typecheck`,
-host Ruby bridge dispatch (200/echo/404), CLI stdlib pruning (996 `.rb`
-files), full `wasm32-wasip1` release link against the real
-`libruby-static.a` (11.96 MiB), JS SHA-256 known-answer vectors.
+The Rust CLI applies Binaryen's Asyncify pass before Wizer. Cloudflare uses
+JSPI for suspending I/O and the resulting binary needs no Asyncify imports.
+Verify the full bundle with `node examples/rails-api-full/verify.mjs --dist dist/rails-api-full`.
+Pass `--build-hygiene` to compile an isolated synthetic app fixture and verify
+that private canaries are absent and a safe template survived packing.
+The local suite uses workerd, real local D1 and simulated PostgreSQL, MongoDB
+and Firebase. Its timings are not production measurements.
 
 ## Repository layout
 
 ```text
 crates/railwork-core/   Rust/C core: C-ABI exports, CRuby FFI, binary ABI, VFS, extensions
 gems/railwork/          Rack 3 bridge (lib/railwork/rack_bridge.rb)
-packages/host-wintercg/ <45-line WinterCG host loader + host-import binder
-packages/cli/           build pipeline: prune stdlib, pack VFS, cargo build, wizer
+packages/host-wintercg/ <130-line WinterCG host loader + host-import binder
+crates/railwork-cli/    supported build pipeline: VFS, linking, Asyncify, Wizer
 examples/v8-hello-rack/ minimal Rack app, wrangler.toml, cold-start benchmark
 ```
 

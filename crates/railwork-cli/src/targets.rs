@@ -6,9 +6,13 @@ use std::path::Path;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub enum DeployTarget {
+    /// Supported: Cloudflare Workers with D1 and PostgreSQL
     Cloudflare,
+    /// Experimental; not validated in live staging
     Vercel,
+    /// Experimental; not validated in live staging
     Netlify,
+    /// Experimental; not validated in live staging
     Amplify,
 }
 
@@ -93,16 +97,9 @@ export default {
     const host = await getHost(env);
     return host.fetch(request);
   },
-  async queue(batch, env) {
+  async queue(batch, env, _ctx) {
     const host = await getHost(env);
-    const messages = batch.messages.map((m) => ({ body: m.body }));
-    await host.fetch(
-      new Request("https://railwork.internal/_railwork/queue", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messages }),
-      }),
-    );
+    await host.queue(batch);
   },
 };
 "#;

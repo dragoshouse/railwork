@@ -3,17 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-const EXCLUDED_APP_DIRS: &[&str] = &[
-    "node_modules",
-    ".git",
-    "tmp",
-    "log",
-    "dist",
-    "target",
-    ".bundle",
-    "coverage",
-    "__pycache__",
-];
+#[path = "../../vfs_policy.rs"]
+mod vfs_policy;
 
 const PRUNED_STDLIB_SEGMENTS: &[&str] = &[
     "irb",
@@ -143,29 +134,28 @@ fn copy_walk(
     dest: &Path,
     filter: &dyn Fn(&str, bool) -> bool,
 ) -> Result<usize, String> {
-    let entries = fs::read_dir(cur).map_err(|e| format!("read_dir {}: {}", cur.display(), e))?;
-    let mut paths: Vec<_> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
-    paths.sort();
+    let mut entries: Vec<_> = fs::read_dir(cur)
+        .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("read_dir {}: {}", cur.display(), e))?;
+    entries.sort_by_key(|entry| entry.file_name());
 
     let mut count = 0usize;
-    for p in paths {
-        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if p.is_dir() && EXCLUDED_APP_DIRS.contains(&name) {
+    for entry in entries {
+        let p = entry.path();
+        let kind = entry.file_type().map_err(|e| format!("inspect {}: {e}", p.display()))?;
+        let rel = p.strip_prefix(root).map_err(|e| e.to_string())?
+            .to_string_lossy().replace('\\', "/");
+        if kind.is_symlink() || !vfs_policy::allow(&rel, kind.is_dir())? {
             continue;
         }
-        let rel = p
-            .strip_prefix(root)
-            .unwrap_or(&p)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if p.is_dir() {
+        if kind.is_dir() {
             if !filter(&rel, true) {
                 continue;
             }
             fs::create_dir_all(dest.join(&rel))
                 .map_err(|e| format!("mkdir {}: {}", dest.join(&rel).display(), e))?;
             count += copy_walk(root, &p, dest, filter)?;
-        } else if p.is_file() {
+        } else if kind.is_file() {
             if !filter(&rel, false) {
                 continue;
             }
@@ -260,5 +250,26 @@ mod tests {
         assert!(should_keep_gem_dir("activerecord-8.0.5.1"));
         assert!(should_keep_gem_dir("activesupport-8.0.5.1"));
         assert!(should_keep_gem_dir("actionpack-8.0.5.1"));
+    }
+}
+
+
+#[cfg(test)]
+mod hygiene_tests {
+    use super::*;
+
+    #[test]
+    fn vfs_excludes_private_and_non_runtime_files() {
+        for path in ["config/master.key", "config/credentials/production.key", ".env.local"] {
+            assert_eq!(vfs_policy::allow(path, false), Ok(false), "{path}");
+        }
+        for path in [".git", "tmp", "log", "node_modules", "test", "spec", ".github"] {
+            assert_eq!(vfs_policy::allow(path, true), Ok(false), "{path}");
+        }
+        for path in [".env", "config/elsewhere.key", "nested/.ENV"] {
+            assert!(vfs_policy::allow(path, false).expect_err(path).contains("refusing to embed sensitive file"));
+        }
+        assert_eq!(vfs_policy::allow(".env.example", false), Ok(true));
+        assert_eq!(vfs_policy::allow("config/credentials.yml.enc", false), Ok(true));
     }
 }

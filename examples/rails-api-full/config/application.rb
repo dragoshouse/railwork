@@ -37,12 +37,23 @@ root = File.exist?("/app/config.ru") || (defined?(Railwork::VFS) && Railwork::VF
 end
 
 module RailsApiFull
+  def self.runtime_binding_check
+    ENV["RAILS_MASTER_KEY"] == ENV["RAILWORK_VERIFY_EXPECTED_KEY"] &&
+      !ENV["RAILS_MASTER_KEY"].to_s.empty? &&
+      ENV["DATABASE_URL"] == ENV["RAILWORK_VERIFY_EXPECTED_DATABASE_URL"] &&
+      !ENV["DATABASE_URL"].to_s.empty? && ENV["DB"].nil?
+  end
+
   def self.rack_app
     base = Router.new
     fb_wrapped = lambda do |env|
       auth = RailsApiFull.firebase_auth(env)
       Railwork::Firebase::AuthMiddleware.new(base, auth: auth, protect_prefixes: ["/firebase"]).call(env)
     end
-    Railwork::QueueMiddleware.new(fb_wrapped)
+    Railwork::QueueRunner.consumer = lambda do |job|
+      raise ArgumentError, "unexpected job type" unless job["job_class"] == "ArticleIndexJob"
+      ArticleIndexJob.new.perform(*Array(job["arguments"]))
+    end
+    fb_wrapped
   end
 end

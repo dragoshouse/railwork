@@ -24,6 +24,7 @@ use ruby_ffi::Value;
 use std::alloc::Layout;
 use std::ffi::{c_char, c_int};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---------------------------------------------------------------------------
 // Linear memory allocation & packed (ptr << 32) | len helpers
@@ -104,6 +105,8 @@ pub extern "C" fn railwork_dealloc(ptr_in: *mut u8, len: usize) {
 
 static mut CTORS_RAN: bool = false;
 static mut BOOTSTRAPPED: bool = false;
+static mut APP_STARTED: bool = false;
+static mut PRELOADED_RACK: bool = false;
 
 fn run_ctors_once() {
     unsafe {
@@ -127,12 +130,19 @@ extern "C" fn bootstrap_entry(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
     ext::register_all();
     ext::install_fallback_rack_bridge();
     load_gem_bridge_from_vfs();
-    load_app_config_from_vfs();
+    if asyncify::in_wizer_init() && vfs::file_exists("/app/config/railwork.preload.rb") {
+        let ready = ruby_ffi::eval_protect(
+            "path = '/app/config/railwork.preload.rb'; eval(Railwork::RackBridge.read_app_file(path), TOPLEVEL_BINDING, path, 1); Railwork::RackBridge.app ? true : false"
+        ).expect("railwork: snapshot preload failed");
+        // Only an application that explicitly registers a ready Rack app in the
+        // optional preload can skip config.ru. Other apps get a normal runtime boot.
+        unsafe { PRELOADED_RACK = ready == ruby_ffi::QTRUE; }
+    }
     ruby_ffi::gc_compact();
     0
 }
 
-/// Boot the interpreter, extensions, stdlib shims, gem bridge, and `/app/config.ru`
+/// Boot the interpreter, extensions, stdlib shims and gem bridge.
 /// inside CRuby's Asyncify runtime loop. Idempotent after Wizer snapshot restore.
 pub fn bootstrap() {
     unsafe {
@@ -219,22 +229,95 @@ pub extern "C" fn wizer_initialize_hyphen() {
     asyncify::set_in_wizer_init(false);
 }
 
+extern "C" fn app_start_entry(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
+    load_app_config_from_vfs();
+    0
+}
+
+fn start_app() {
+    bootstrap();
+    // Restore a ready, explicitly opted-in Rack app or boot config.ru after
+    // installing runtime ENV. String bindings are never present during Wizer.
+    unsafe {
+        if APP_STARTED {
+            return;
+        }
+        APP_STARTED = true;
+        if PRELOADED_RACK {
+            return;
+        }
+    }
+    let _ = asyncify::run_with_asyncify(app_start_entry);
+}
+
 #[no_mangle]
 pub extern "C" fn railwork_bootstrap() {
-    bootstrap();
+    if let Some(_guard) = DispatchGuard::enter() {
+        start_app();
+    }
+}
+
+/// Import NUL-terminated key/value pairs into the WASI libc environment.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn railwork_set_env(p: *const u8, len: usize) -> c_int {
+    let Some(_guard) = DispatchGuard::enter() else { return 1; };
+    if unsafe { APP_STARTED } || asyncify::in_wizer_init() { return 1; }
+    if len == 0 { return 0; }
+    if p.is_null() { return 1; }
+    let data = unsafe { std::slice::from_raw_parts(p, len) };
+    let fields: Vec<_> = data.split_inclusive(|&b| b == 0).collect();
+    if fields.len() % 2 != 0 || fields.chunks_exact(2).any(|pair| {
+        pair[0].len() < 2 || pair[0].contains(&b'=') || pair[1].last() != Some(&0)
+    }) {
+        return 1;
+    }
+    extern "C" {
+        fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    }
+    run_ctors_once();
+    for pair in fields.chunks_exact(2) {
+        if unsafe { setenv(pair[0].as_ptr().cast(), pair[1].as_ptr().cast(), 1) } != 0 {
+            return 1;
+        }
+    }
+    0
 }
 
 // ---------------------------------------------------------------------------
 // Request dispatch (executed inside Asyncify loop)
 // ---------------------------------------------------------------------------
 
-static mut ACTIVE_REQ: Option<RequestFrame> = None;
+static DISPATCH_BUSY: AtomicBool = AtomicBool::new(false);
+
+struct DispatchGuard;
+
+impl DispatchGuard {
+    fn enter() -> Option<Self> {
+        DISPATCH_BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok().map(|_| Self)
+    }
+}
+
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        DISPATCH_BUSY.store(false, Ordering::Release);
+    }
+}
+
+enum Dispatch {
+    Http(RequestFrame),
+    Queue(Vec<u8>),
+}
+
+static mut ACTIVE_REQ: Option<Dispatch> = None;
 static mut ACTIVE_RESP: Option<u64> = None;
 
 extern "C" fn dispatch_entry(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
     let req = unsafe { (*ptr::addr_of!(ACTIVE_REQ)).as_ref() };
     let packed = match req {
-        Some(r) => match dispatch_to_ruby(r) {
+        Some(Dispatch::Queue(payload)) => pack_response(&dispatch_queue_to_ruby(payload)),
+        Some(Dispatch::Http(r)) => match dispatch_to_ruby(r) {
             Ok(resp) => pack_response(&resp),
             Err(message) => pack_response(&ResponseFrame::plain_text(500, &message)),
         },
@@ -266,7 +349,18 @@ fn pack_response(resp: &ResponseFrame) -> u64 {
 
 #[no_mangle]
 pub extern "C" fn railwork_dispatch(ptr_in: *const u8, len: usize) -> u64 {
-    bootstrap();
+    run_dispatch(ptr_in, len, false)
+}
+
+#[no_mangle]
+pub extern "C" fn railwork_dispatch_queue(ptr_in: *const u8, len: usize) -> u64 {
+    run_dispatch(ptr_in, len, true)
+}
+
+fn run_dispatch(ptr_in: *const u8, len: usize, queue: bool) -> u64 {
+    let Some(_guard) = DispatchGuard::enter() else {
+        return pack_response(&ResponseFrame::plain_text(503, "railwork: interpreter busy"));
+    };
 
     if ptr_in.is_null() && len > 0 {
         return pack_response(&ResponseFrame::plain_text(
@@ -280,16 +374,18 @@ pub extern "C" fn railwork_dispatch(ptr_in: *const u8, len: usize) -> u64 {
         unsafe { std::slice::from_raw_parts(ptr_in, len) }
     };
 
-    let request = match binary_abi::decode_request(buf) {
-        Ok(req) => req,
-        Err(e) => {
-            return pack_response(&ResponseFrame::plain_text(
-                400,
-                &format!("railwork: malformed request frame: {}", e),
-            ));
+    let request = if queue {
+        Dispatch::Queue(buf.to_vec())
+    } else {
+        match binary_abi::decode_request(buf) {
+            Ok(req) => Dispatch::Http(req),
+            Err(e) => return pack_response(&ResponseFrame::plain_text(
+                400, &format!("railwork: malformed request frame: {}", e),
+            )),
         }
     };
 
+    start_app();
     unsafe {
         ACTIVE_REQ = Some(request);
         ACTIVE_RESP = None;
@@ -303,6 +399,26 @@ pub extern "C" fn railwork_dispatch(ptr_in: *const u8, len: usize) -> u64 {
             pack_response(&ResponseFrame::plain_text(500, "railwork: empty dispatch result"))
         })
     }
+}
+
+fn dispatch_queue_to_ruby(payload: &[u8]) -> ResponseFrame {
+    let result = ruby_ffi::protect(|| {
+        let data = ruby_ffi::GcPinned::new(ruby_ffi::string_from_bytes(payload));
+        let bridge = ruby_ffi::const_get(ext::railwork_module(), "RackBridge");
+        ruby_ffi::funcallv(bridge, "dispatch_job", &[data.get()])
+    });
+    match result {
+        Ok(value) => {
+            let result = ruby_ffi::GcPinned::new(value);
+            if let Ok(status) = ruby_ffi::protect(|| ruby_ffi::array_entry(result.get(), 0)) {
+                let status = ruby_ffi::num_to_i64(status);
+                let message = ruby_ffi::string_to_rust_string(ruby_ffi::array_entry(result.get(), 1));
+                return ResponseFrame::plain_text(if status == 200 { 200 } else { 500 }, &message);
+            }
+        }
+        Err(_) => {}
+    }
+    ResponseFrame::plain_text(500, "railwork: queue job failed")
 }
 
 fn ruby_array_len(ary: Value) -> usize {
@@ -575,6 +691,14 @@ mod tests {
         unsafe { ptr::write_bytes(p, 0xAB, 64) };
         dealloc_bytes(p, 64);
         dealloc_bytes(ptr::null_mut(), 0);
+    }
+
+    #[test]
+    fn interpreter_guard_rejects_reentry_and_releases_on_drop() {
+        let owner = DispatchGuard::enter().expect("first entry");
+        assert!(DispatchGuard::enter().is_none());
+        drop(owner);
+        assert!(DispatchGuard::enter().is_some());
     }
 
     #[cfg(target_pointer_width = "32")]
