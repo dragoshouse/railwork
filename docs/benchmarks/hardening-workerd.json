@@ -1,0 +1,198 @@
+{
+  "baseline": {
+    "mode": "local workerd, warmed, closed-loop bursts on a single isolate",
+    "node": "v22.23.1",
+    "workerd": "1.20260701.1",
+    "wasmSha256": "f3f6172312238b56d4e75e49bfbf3c18db2c32d255736542a110416c74334214",
+    "rounds": 18,
+    "followersPerBurst": 12,
+    "injectedD1DelayMs": 100,
+    "peakOverlappingHttpRequests": 13,
+    "peakOverlappingD1Calls": 1,
+    "measuredSuccessfulResponses": 450,
+    "cohorts": {
+      "baselineHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 59.84,
+        "p95Ms": 89.95,
+        "p99Ms": 92.03
+      },
+      "baselineD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 55.93,
+        "p95Ms": 84.49,
+        "p99Ms": 86.53
+      },
+      "mixedHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 129.64,
+        "p95Ms": 142.72,
+        "p99Ms": 143.77
+      },
+      "mixedD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 126.46,
+        "p95Ms": 140.09,
+        "p99Ms": 141.25
+      },
+      "slowD1": {
+        "samples": 18,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 161.58,
+        "p95Ms": 182.05,
+        "p99Ms": 182.05
+      }
+    }
+  },
+  "candidate": {
+    "mode": "local workerd, warmed, closed-loop bursts on a single isolate",
+    "node": "v22.23.1",
+    "workerd": "1.20260701.1",
+    "wasmSha256": "838e5ed9e06684d7a83d0ba0d8cbbccdce126e38e9a31419f39c3e6a38efb70b",
+    "rounds": 18,
+    "followersPerBurst": 12,
+    "injectedD1DelayMs": 100,
+    "peakOverlappingHttpRequests": 13,
+    "peakOverlappingD1Calls": 1,
+    "measuredSuccessfulResponses": 450,
+    "cohorts": {
+      "baselineHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 81.66,
+        "p95Ms": 144.79,
+        "p99Ms": 147.11
+      },
+      "baselineD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 75.41,
+        "p95Ms": 136.42,
+        "p99Ms": 141.74
+      },
+      "mixedHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 161.47,
+        "p95Ms": 236.28,
+        "p99Ms": 238.14
+      },
+      "mixedD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 158.03,
+        "p95Ms": 229.83,
+        "p99Ms": 233.7
+      },
+      "slowD1": {
+        "samples": 18,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 192.53,
+        "p95Ms": 280.66,
+        "p99Ms": 280.66
+      }
+    }
+  },
+  "candidate-repeat": {
+    "mode": "local workerd, warmed, closed-loop bursts on a single isolate",
+    "node": "v22.23.1",
+    "workerd": "1.20260701.1",
+    "wasmSha256": "838e5ed9e06684d7a83d0ba0d8cbbccdce126e38e9a31419f39c3e6a38efb70b",
+    "rounds": 18,
+    "followersPerBurst": 12,
+    "injectedD1DelayMs": 100,
+    "peakOverlappingHttpRequests": 13,
+    "peakOverlappingD1Calls": 1,
+    "measuredSuccessfulResponses": 450,
+    "cohorts": {
+      "baselineHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 78.52,
+        "p95Ms": 110.38,
+        "p99Ms": 116.58
+      },
+      "baselineD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 75.5,
+        "p95Ms": 102.06,
+        "p99Ms": 110.31
+      },
+      "mixedHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 155.58,
+        "p95Ms": 192.25,
+        "p99Ms": 194.1
+      },
+      "mixedD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 152.62,
+        "p95Ms": 185.61,
+        "p99Ms": 190.17
+      },
+      "slowD1": {
+        "samples": 18,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 193.31,
+        "p95Ms": 215.52,
+        "p99Ms": 215.52
+      }
+    }
+  },
+  "baseline-repeat": {
+    "mode": "local workerd, warmed, closed-loop bursts on a single isolate",
+    "node": "v22.23.1",
+    "workerd": "1.20260701.1",
+    "wasmSha256": "f3f6172312238b56d4e75e49bfbf3c18db2c32d255736542a110416c74334214",
+    "rounds": 18,
+    "followersPerBurst": 12,
+    "injectedD1DelayMs": 100,
+    "peakOverlappingHttpRequests": 13,
+    "peakOverlappingD1Calls": 1,
+    "measuredSuccessfulResponses": 450,
+    "cohorts": {
+      "baselineHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 77.97,
+        "p95Ms": 114.02,
+        "p99Ms": 115.67
+      },
+      "baselineD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 74.5,
+        "p95Ms": 106.07,
+        "p99Ms": 106.37
+      },
+      "mixedHealth": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 158.73,
+        "p95Ms": 238.35,
+        "p99Ms": 241.5
+      },
+      "mixedD1": {
+        "samples": 108,
+        "arrivedDuringSlowD1": 108,
+        "p50Ms": 155.46,
+        "p95Ms": 235.63,
+        "p99Ms": 237.67
+      },
+      "slowD1": {
+        "samples": 18,
+        "arrivedDuringSlowD1": 0,
+        "p50Ms": 192.99,
+        "p95Ms": 268.22,
+        "p99Ms": 268.22
+      }
+    }
+  }
+}
