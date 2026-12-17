@@ -8,6 +8,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const susp = <T extends (...a: any[]) => any>(fn: T): T => (typeof WebAssembly.Suspending === "function" ? (new WebAssembly.Suspending(fn) as unknown as T) : fn);
 const prom = <T extends (...a: any[]) => any>(fn: T): T => (typeof WebAssembly.promising === "function" ? (WebAssembly.promising(fn) as unknown as T) : fn);
 
+export function fillSecureRandom(provider: Pick<Crypto, "getRandomValues">, target: Uint8Array<ArrayBuffer>): void { for (let i = 0; i < target.length; i += 65536) provider.getRandomValues(target.subarray(i, i + 65536)); }
 export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebAssembly.Module, opts: RailworkHostOptions = {}) {
   let mem!: WebAssembly.Memory, ex!: Exports, nextFd = 1;
   const socks = new Map<number, Sock>(), memKv = new Map<string, { v: Uint8Array; exp: number }>(), memQueues: Array<{ queue: string; payload: string }> = [];
@@ -16,7 +17,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   const host = {
     host_crypto_op: susp(async (alg: number, kp: number, kl: number, ip: number, il: number, dp: number, dl: number): Promise<bigint> => {
       try {
-        const key = copy(kp, kl), iv = copy(ip, il), data = copy(dp, dl), cs = crypto.subtle;
+        const key = copy(kp, kl), iv = copy(ip, il), data = copy(dp, dl), cs = (opts.crypto ?? globalThis.crypto).subtle;
         if (alg === 1 || alg === 2) return pack(new Uint8Array(await cs.digest(alg === 1 ? "SHA-256" : "SHA-512", data)));
         if (alg === 3) { const k = await cs.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]); return pack(new Uint8Array(await cs.sign("HMAC", k, data))); }
         if (alg === 4 || alg === 5) {
@@ -29,7 +30,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
         if (alg === 8) { const k = await cs.importKey("spki", key, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]); return (await cs.verify("RSASSA-PKCS1-v1_5", k, iv, data)) ? pack(new Uint8Array([1])) : 0n; }
       } catch { /* ignore */ } return 0n;
     }),
-    host_random_bytes: (p: number, n: number): number => { crypto.getRandomValues(bytes(p, n)); return 0; },
+    host_random_bytes: (p: number, n: number): number => { try { fillSecureRandom(opts.crypto ?? globalThis.crypto, bytes(p, n)); return 0; } catch { return -1; } },
     host_tcp_connect: susp(async (hp: number, hl: number, port: number, tls: number): Promise<number> => { try { const s = await opts.tcpConnect?.(dec.decode(copy(hp, hl)), port, tls !== 0); if (!s) return -2; const fd = nextFd++; socks.set(fd, { s, r: s.readable.getReader(), w: s.writable.getWriter(), q: new Uint8Array(0) }); return fd; } catch { return -1; } }),
     host_tcp_start_tls: susp(async (fd: number): Promise<number> => { const st = socks.get(fd); if (!st?.s.startTls) return -2; st.r.releaseLock(); st.w.releaseLock(); const ts = st.s.startTls(); st.s = ts; st.r = ts.readable.getReader(); st.w = ts.writable.getWriter(); return 0; }),
     host_tcp_write: susp(async (fd: number, p: number, n: number): Promise<number> => { const st = socks.get(fd); if (!st) return -2; const d = copy(p, n); await st.w.write(d); return d.length; }),

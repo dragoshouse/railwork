@@ -173,17 +173,7 @@ pub fn random_bytes(len: usize) -> Result<Vec<u8>, String> {
     #[cfg(target_arch = "wasm32")]
     {
         if asyncify::in_wizer_init() {
-            // Deterministic PRNG only during Wizer snapshot construction.
-            let mut s: u64 = 0x517c_c1b7_2722_0a95;
-            for chunk in out.chunks_mut(8) {
-                s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = s;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                z ^= z >> 31;
-                chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
-            }
-            return Ok(out);
+            return Err("secure randomness is unavailable during snapshot preload".to_string());
         }
         let st = unsafe { host_random_bytes(out.as_mut_ptr(), len) };
         if st != 0 {
@@ -193,19 +183,7 @@ pub fn random_bytes(len: usize) -> Result<Vec<u8>, String> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let mut s: u64 = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() ^ (d.subsec_nanos() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
-            .unwrap_or(0x853C_49E6_748F_EA9B)
-            | 1;
-        for chunk in out.chunks_mut(8) {
-            s ^= s >> 12;
-            s ^= s << 25;
-            s ^= s >> 27;
-            let v = s.wrapping_mul(0x2545_F491_4F6C_DD1D);
-            chunk.copy_from_slice(&v.to_le_bytes()[..chunk.len()]);
-        }
+        getrandom::getrandom(&mut out).map_err(|e| format!("OS randomness failed: {e}"))?;
         Ok(out)
     }
 }
@@ -1432,6 +1410,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn aes_256_gcm_known_answer_and_tamper_check() {
+        let (ct, tag) = aes_gcm_encrypt(&[0; 32], &[0; 12], &[], &[0; 16]).unwrap();
+        assert_eq!(to_hex(&ct), "cea7403d4d606b6e074ec5d3baf39d18");
+        assert_eq!(to_hex(&tag), "d0d1c8a799996bf0265b98b5d48ab919");
+        assert_eq!(aes_gcm_decrypt(&[0; 32], &[0; 12], &[], &ct, &tag).unwrap(), [0; 16]);
+        let mut changed_tag = tag;
+        changed_tag[0] ^= 1;
+        assert!(aes_gcm_decrypt(&[0; 32], &[0; 12], &[], &ct, &changed_tag).is_err());
+    }
+
+    #[test]
+    fn secure_random_preserves_exact_length_and_rejects_overflow() {
+        for len in [0, 1, 65536, 65537, MAX_RANDOM_BYTES] {
+            assert_eq!(random_bytes(len).unwrap().len(), len);
+        }
+        assert!(random_bytes(MAX_RANDOM_BYTES + 1).is_err());
+    }
+
+    #[test]
     fn sha256_and_sha512_vectors() {
         let d256 = digest_bytes("SHA256", b"abc").unwrap();
         assert_eq!(
@@ -1440,7 +1437,7 @@ mod tests {
         );
         let d512 = digest_bytes("SHA512", b"abc").unwrap();
         assert_eq!(d512.len(), 64);
-        assert!(to_hex(&d512).starts_with("ddaf35a193617abacc417349ae204131"));
+        assert_eq!(to_hex(&d512), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
     }
 
     #[test]

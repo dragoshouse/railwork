@@ -34,6 +34,8 @@ export interface RailworkQueueBatch {
 
 export interface RailworkHostOptions {
   tcpConnect?: (host: string, port: number, tls: boolean) => WinterCGSocket | Promise<WinterCGSocket> | null | undefined;
+  /** Per-host Web Crypto provider, supplied by trusted host configuration. */
+  crypto?: Pick<Crypto, "subtle" | "getRandomValues">;
   env?: Record<string, unknown>;
   kv?: RailworkKVBinding;
   queues?: Record<string, RailworkQueueBinding>;

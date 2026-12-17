@@ -598,6 +598,7 @@ dependencies = [
  "aes-gcm",
  "bson",
  "cbc",
+ "getrandom 0.2.17",
  "hmac",
  "md-5",
  "pbkdf2",
