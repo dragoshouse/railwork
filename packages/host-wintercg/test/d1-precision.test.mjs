@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeD1Request, D1PrecisionError, encodeD1Response } from "../dist/abi.js";
+import { decodeD1Request, D1PrecisionError, encodeD1Response, executeD1 } from "../dist/abi.js";
 
 function request(tag, bytes) {
   const head = Buffer.from("0244420101000800000053454c45435420310100", "hex");
@@ -34,4 +34,29 @@ test("D1 preserves exact strings without reinterpreting them as numbers", () => 
     assert.equal(decodeD1Request(request(3, new TextEncoder().encode(text))).stmts[0].params[0], text);
     assert.ok(Buffer.from(encodeD1Response([{ text }], 0, 0)).includes(text));
   }
+});
+
+test("D1 explicitly distinguishes missing and zero metadata", async () => {
+  const extended = request(3, new TextEncoder().encode("sample"));
+  extended[3] = 5; // mode 5 is execute with metadata; legacy frame starts with a u8 binding length.
+  const prepared = { bind: () => prepared, run: async () => ({ success: true, meta: { changes: 0, rows_read: 0 } }) };
+  const response = Buffer.from(await executeD1(extended, { DB: { prepare: () => prepared } }));
+  assert.equal(response[0], 1);
+  assert.deepEqual(JSON.parse(response.subarray(23).toString("utf8")), [{
+    changes: 0, last_row_id: null, rows_read: 0, rows_written: null, duration_ms: null,
+  }]);
+});
+
+test("D1 does not retry an interrupted execution or fall through unknown bindings", async () => {
+  const extended = request(3, new TextEncoder().encode("sample"));
+  extended[3] = 5;
+  let executions = 0;
+  const prepared = { bind: () => prepared, run: async () => { executions++; throw new Error("interrupted"); } };
+  const response = Buffer.from(await executeD1(extended, { DB: { prepare: () => prepared } }));
+  assert.equal(response[0], 0);
+  assert.match(response.subarray(3).toString("utf8"), /^RW_D1_OUTCOME_UNKNOWN:/);
+  assert.equal(executions, 1);
+  const missing = Buffer.from(await executeD1(extended, { OTHER: { prepare: () => prepared } }));
+  assert.match(missing.subarray(3).toString("utf8"), /^RW_D1_BINDING:/);
+  assert.equal(executions, 1);
 });

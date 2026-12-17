@@ -1,5 +1,6 @@
 import { HttpRequestFrame as Q, HttpResponseFrame as S, OutboundHttpFrame as O, Header as H, D1ExecRequestFrame as D, D1ExecResponseFrame as R, D1Statement as T, D1Cell as C, D1Column as N, D1ResultMetadata as M, QueueDispatchFrame } from "./abi_generated.js";
 
+import type { TelemetrySink } from "./telemetry.js";
 const enc = new TextEncoder(), dec = new TextDecoder();
 export class D1PrecisionError extends RangeError {}
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -134,13 +135,15 @@ const integerMeta = (value: unknown, unsigned: boolean): number | null => {
   if (unsigned && count < 0) throw new D1PrecisionError("D1 metadata count cannot be negative");
   return count;
 };
-export async function executeD1(frame: Uint8Array, env: Record<string, unknown> = {}) {
+export async function executeD1(frame: Uint8Array, env: Record<string, unknown> = {}, emit?: TelemetrySink) {
+  const start = emit ? performance.now() : 0;
   let outcome = "";
   try {
     const { binding, mode, stmts } = decodeD1Request(frame);
     const db = (Object.hasOwn(env, binding) ? env[binding] : undefined) as D1Binding | undefined;
     const op = mode > 3 ? mode - 3 : mode;
     if (!db || typeof db.prepare !== "function" || (op === 3 && typeof db.batch !== "function")) {
+      emit?.({ kind: "d1", outcome: "error", durationMs: performance.now() - start, error: "binding" });
       return encodeD1Error("RW_D1_BINDING: missing D1 binding " + binding);
     }
     const prepared = stmts.map(({ sql, params }) => db.prepare(sql).bind(...params));
@@ -160,9 +163,15 @@ export async function executeD1(frame: Uint8Array, env: Record<string, unknown> 
       };
     });
     const changes = metadata.reduce((total, item) => total + (item.changes ?? 0), 0);
-    return encodeD1Response(op === 3 ? [] : (results[0].results ?? []), changes, metadata.at(-1)?.last_row_id ?? 0, mode > 3 ? metadata : undefined);
+    const frameOut = encodeD1Response(op === 3 ? [] : (results[0].results ?? []), changes, metadata.at(-1)?.last_row_id ?? 0, mode > 3 ? metadata : undefined);
+    if (emit) {
+      const total = (key: "rows_read" | "rows_written") => metadata.every((m) => m[key] !== null) ? metadata.reduce((sum, m) => sum + m[key]!, 0) : undefined;
+      emit({ kind: "d1", outcome: "ok", durationMs: performance.now() - start, statements: results.length, rowsRead: total("rows_read"), rowsWritten: total("rows_written") });
+    }
+    return frameOut;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    emit?.({ kind: "d1", outcome: "error", durationMs: performance.now() - start, error: outcome ? "database" : "validation" });
     const category = e instanceof D1PrecisionError ? "RW_D1_PRECISION: " : "";
     return encodeD1Error(outcome + category + message);
   }

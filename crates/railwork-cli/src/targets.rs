@@ -54,6 +54,22 @@ pub fn parse_d1_configs(raw: &str) -> Result<Vec<D1Config>, String> {
     }).collect()
 }
 
+#[cfg(test)]
+mod d1_config_tests {
+    use super::*;
+
+    #[test]
+    fn config_keeps_named_bindings_and_rejects_duplicates_and_invalid_names() {
+        let a = r#"{"binding":"DB","database_name":"reading","database_id":"11111111-1111-4111-8111-111111111111"}"#;
+        let b = r#"{"binding":"INVENTORY","database_name":"stock","database_id":"22222222-2222-4222-8222-222222222222"}"#;
+        let configs = parse_d1_configs(&format!("[{a},{b}]")).unwrap();
+        assert_eq!(configs.iter().map(|c| c.binding.as_str()).collect::<Vec<_>>(), ["DB", "INVENTORY"]);
+        assert!(parse_d1_configs(&format!("[{a},{a}]")).is_err());
+        assert!(parse_d1_configs(&format!("[{}]", b.replace("INVENTORY", "INVALID BINDING"))).is_err());
+        assert!(parse_d1_configs("[{}]").is_err());
+    }
+}
+
 pub fn emit_bundle(
     target: DeployTarget,
     out_dir: &Path,
@@ -86,7 +102,7 @@ fn copy_host_and_wasm(
         if hsrc.exists() {
             fs::create_dir_all(host_dir).map_err(|e| e.to_string())?;
             fs::copy(hsrc, host_dir.join("index.js")).map_err(|e| e.to_string())?;
-            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "jspi.d.ts"] {
+            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js", "telemetry.d.ts", "jspi.d.ts"] {
                 let module = hsrc.with_file_name(name);
                 if module.exists() {
                     fs::copy(module, host_dir.join(name)).map_err(|e| e.to_string())?;

@@ -1,5 +1,6 @@
 import type { RailworkHostOptions, RailworkQueueBatch, RailworkQueueBinding } from "./jspi.js";
 
+import type { TelemetrySink } from "./telemetry.js";
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 export function workerQueueOptions(env: Record<string, unknown>): Pick<RailworkHostOptions, "queues"> {
   const queues: Record<string, RailworkQueueBinding> = Object.create(null);
@@ -39,10 +40,12 @@ export function queueProducer(opts: RailworkHostOptions, pending: Array<{ queue:
   };
 }
 
-export async function consumeQueue(batch: RailworkQueueBatch, dispatch: (body: unknown) => Promise<boolean>) {
+export async function consumeQueue(batch: RailworkQueueBatch, dispatch: (body: unknown) => Promise<boolean>, emit?: TelemetrySink) {
   for (const msg of batch.messages) {
+    const start = emit ? performance.now() : 0;
     let ok = false;
     try { ok = await dispatch(msg.body); } catch { /* The broker owns retries. */ }
     if (ok) msg.ack(); else msg.retry();
+    emit?.({ kind: "queue", durationMs: performance.now() - start, outcome: ok ? "ok" : "error", acknowledged: ok ? 1 : 0, retried: ok ? 0 : 1 });
   }
 }

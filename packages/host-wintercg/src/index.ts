@@ -1,4 +1,6 @@
 import { encodeHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, executeD1, encodeQueueDispatch } from "./abi.js";
+import { createTelemetry } from "./telemetry.js";
+export type { TelemetryEvent, TelemetrySink } from "./telemetry.js";
 import { consumeQueue, queueProducer } from "./background.js";
 export { workerQueueOptions } from "./background.js";
 // Railwork WinterCG JSPI host (< 130 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
@@ -15,6 +17,7 @@ const MiB = 1024 * 1024;
 
 export function fillSecureRandom(provider: Pick<Crypto, "getRandomValues">, target: Uint8Array<ArrayBuffer>): void { for (let i = 0; i < target.length; i += 65536) provider.getRandomValues(target.subarray(i, i + 65536)); }
 export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebAssembly.Module, opts: RailworkHostOptions = {}) {
+  const emit = createTelemetry(opts.telemetry), time = () => emit ? performance.now() : 0, bootStarted = time();
   let mem!: WebAssembly.Memory, ex!: Exports, nextFd = 1, activeRequest: AbortSignal | undefined;
   const requestLimit = limit(opts.maxRequestBodyBytes ?? opts.env?.RAILWORK_MAX_REQUEST_BODY_BYTES, "request body limit", 8 * MiB, 32 * MiB);
   const responseLimit = limit(opts.maxResponseBodyBytes ?? opts.env?.RAILWORK_MAX_RESPONSE_BODY_BYTES, "response body limit", 8 * MiB, 32 * MiB);
@@ -47,7 +50,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     host_tcp_read: susp(async (fd: number, max: number): Promise<bigint> => { const st = socks.get(fd); if (!st || max <= 0) return 0n; while (st.q.length === 0) { const { done, value } = await st.r.read(); if (done) return 0n; if (value?.length) st.q = value; } const out = st.q.subarray(0, max); st.q = st.q.subarray(out.length); return pack(out); }),
     host_tcp_close: (fd: number) => { const st = socks.get(fd); if (st) { socks.delete(fd); void Promise.resolve(st.s.close()).catch(() => {}); } },
     host_http_fetch: susp(async (rp: number, rl: number): Promise<bigint> => { try { const req = decodeOutboundHttp(copy(rp, rl)), h = new Headers(); for (const [k, v] of req.hdrs) h.append(k, v); const deadline = AbortSignal.timeout(outboundTimeout), signal = activeRequest ? AbortSignal.any([deadline, activeRequest]) : deadline; const r = await (opts.fetch ?? globalThis.fetch)(req.url, { method: req.method, headers: h, signal, body: req.method === "GET" || req.method === "HEAD" ? undefined : (req.body as BodyInit) }); return pack(encodeHttpResponse(r.status, headerPairs(r.headers), await readBody(r, outboundLimit, signal))); } catch { return 0n; } }),
-    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env))),
+    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env, emit))),
     host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => { const k = dec.decode(copy(kp, kl)); if (opts.kv) { const v = await opts.kv.get(k, "arrayBuffer"); return v ? pack(new Uint8Array(v)) : 0n; } const e = memKv.get(k); if (!e || (e.exp > 0 && Date.now() > e.exp)) { memKv.delete(k); return 0n; } return pack(e.v); }),
     host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => { const k = dec.decode(copy(kp, kl)), v = copy(vp, vl); if (opts.kv) { if (ttl === 0xffffffff) await opts.kv.delete(k); else await opts.kv.put(k, v, ttl >= 60 ? { expirationTtl: ttl } : undefined); return 0; } if (ttl === 0xffffffff) memKv.delete(k); else memKv.set(k, { v, exp: ttl > 0 ? Date.now() + ttl * 1000 : 0 }); return 0; }),
     host_queue_send: susp((qp: number, ql: number, pp: number, pl: number) => sendQueue(dec.decode(copy(qp, ql)), dec.decode(copy(pp, pl)))),
@@ -67,6 +70,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     finally { bytes(p, envFrame.length).fill(0); ex.railwork_dealloc(p, envFrame.length); envFrame.fill(0); }
   }
   await prom(ex.railwork_bootstrap)();
+  emit?.({ kind: "boot", outcome: "ok", durationMs: time() - bootStarted, wasmMemoryBytes: mem.buffer.byteLength });
   const dispatch = prom(ex.railwork_dispatch), dispatchJob = prom(ex.railwork_dispatch_queue);
   let lock = Promise.resolve();
   const call = async (run: typeof dispatch, frame: Uint8Array, signal?: AbortSignal) => {
@@ -91,9 +95,18 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     return new Response(req.method === "HEAD" || [204, 205, 304].includes(resp.status) ? null : resp.body as BodyInit, { status: resp.status, headers: rh });
   };
   const background = async (event: unknown) => (await call(dispatchJob, encodeQueueDispatch(event))).status === 200;
-  const queue = (batch: RailworkQueueBatch) => consumeQueue(batch, (body) => background({ type: "job", body }));
+  const queue = (batch: RailworkQueueBatch) => consumeQueue(batch, (body) => background({ type: "job", body }), emit);
   const scheduled = async ({ cron, scheduledTime }: { cron: string; scheduledTime: number }) => {
-    if (!(await background({ type: "scheduled", cron, scheduled_time: scheduledTime }))) throw new Error("Railwork scheduled event failed");
+    const start = time();
+    try { if (!(await background({ type: "scheduled", cron, scheduled_time: scheduledTime }))) throw new Error("Railwork scheduled event failed"); }
+    catch (e) { emit?.({ kind: "scheduled", outcome: "error", durationMs: time() - start, error: "runtime" }); throw e; }
+    emit?.({ kind: "scheduled", outcome: "ok", durationMs: time() - start });
   };
-  return { instance: inst, exports: ex, fetch, queue, scheduled, kv: memKv, queues: memQueues };
+  const observedFetch = !emit ? fetch : async (req: Request) => {
+    const start = time();
+    try { const r = await fetch(req); emit({ kind: "request", durationMs: time() - start, status: r.status, outcome: r.status >= 500 ? "error" : "ok" }); return r; }
+    catch (e) { emit({ kind: "request", durationMs: time() - start, outcome: "error", error: req.signal.aborted ? "cancelled" : "runtime" }); throw e; }
+    finally { emit({ kind: "resources", wasmMemoryBytes: mem.buffer.byteLength }); }
+  };
+  return { instance: inst, exports: ex, fetch: observedFetch, queue, scheduled, kv: memKv, queues: memQueues };
 }

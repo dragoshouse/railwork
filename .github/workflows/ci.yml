@@ -44,7 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter @railwork/host-wintercg run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test packages/host-wintercg/test/abi.test.mjs
+          node --test packages/host-wintercg/test/*.test.mjs
       - name: Build and verify in workerd
         run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --build-hygiene
       - name: Audit the example and its built artifact

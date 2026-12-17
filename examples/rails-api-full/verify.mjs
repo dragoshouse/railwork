@@ -604,10 +604,11 @@ function startFirebaseMockServer() {
 // 5. Real `workerd` Harness & E2E Assertions
 // ---------------------------------------------------------------------------
 
-function encodeD1Request(mode, statements) {
+function encodeD1Request(mode, statements, binding = "DB") {
   const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
   const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
-  const chunks = [Buffer.from([2]), Buffer.from("DB"), Buffer.from([mode]), u16(statements.length)];
+  const name = Buffer.from(binding);
+  const chunks = [Buffer.from([name.length]), name, Buffer.from([mode]), u16(statements.length)];
   for (const { sql, params = [] } of statements) {
     const sqlBytes = Buffer.from(sql, "utf8");
     chunks.push(u32(sqlBytes.length), sqlBytes, u16(params.length));
@@ -800,7 +801,7 @@ export default {
 
   writeFileSync(join(scratch, "harness.js"), harnessJs);
   writeFileSync(join(scratch, "host.mjs"), readFileSync(join(distDir, "host/index.js")));
-  for (const mod of ["abi.js", "abi_generated.js", "http.js", "background.js"]) {
+  for (const mod of ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js"]) {
     const path = join(distDir, "host", mod);
     if (existsSync(path)) cpSync(path, join(scratch, mod));
   }
@@ -830,7 +831,7 @@ export default {
       modules: true,
       modulesRoot: scratch,
       modulesRules: [
-        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js", "**/background.js"] },
+        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js", "**/background.js", "**/telemetry.js"] },
         { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
       ],
       d1Databases: { DB: "railwork-local", INVENTORY: "railwork-inventory" },
@@ -905,11 +906,11 @@ export default {
       return res;
     }
 
-    const d1Exec = async (mode, statements, expectedBoot = null) => {
+    const d1Exec = async (mode, statements, expectedBoot = null, binding = "DB") => {
       const res = await fetch(`${baseUrl}/__verify/d1`, {
         method: "POST",
         headers: { ...commonHeaders, "content-type": "application/octet-stream" },
-        body: encodeD1Request(mode, statements),
+        body: encodeD1Request(mode, statements, binding),
       });
       await expectStatus(res, 200, "D1 exec");
       if (expectedBoot) assert.equal(res.headers.get("x-railwork-boot-id"), expectedBoot);
@@ -944,7 +945,12 @@ export default {
     assert.equal(publicD1.stock_meta[0].changes, 1);
     assert.equal(publicD1.zero_meta[0].changes, 0);
     for (const k of ["rollback", "cross_rejected", "unknown_binding", "precise", "unsafe_result"]) assert.equal(publicD1[k], true, k);
-    console.log("[workerd] Public D1 API: exact precision + metadata + atomic rollback + named binding isolation: PASS");
+    await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      const isReading = i % 2 === 0;
+      const result = await d1Exec(1, [{ sql: isReading ? "SELECT title FROM reading WHERE id = ?" : "SELECT item FROM stock WHERE id = ?", params: [1] }], bootId, isReading ? "DB" : "INVENTORY");
+      assert.deepEqual(result.rows, [[isReading ? "Lectura de prueba" : "Sample part"]]);
+    }));
+    console.log("[workerd] Public D1 API: exact precision + metadata + atomic rollback + named binding isolation (12/12 concurrent): PASS");
 
     // 2. ActiveRecord / PostgreSQL Wire Protocol CRUD
     const artCreate = await expectStatus(await fetch(`${baseUrl}/articles`, {
