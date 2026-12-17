@@ -53,6 +53,8 @@ class BackgroundTest < Minitest::Test
     assert seen.fetch(0).fetch(:cron).frozen?
     assert_equal 500, Railwork::QueueRunner.run(JSON.generate(first.merge("scheduled_time" => "invalid"))).first
     assert_equal 500, Railwork::QueueRunner.run(JSON.generate(first.merge("cron" => "* * * * *"))).first
+    # A queue message's nested payload cannot select the cron execution path.
+    assert_equal 500, Railwork::QueueRunner.run(JSON.generate(type: "job", body: JSON.generate(first))).first
     assert_equal 1, seen.length
   end
 end
