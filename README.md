@@ -384,7 +384,7 @@ end
 AuditJob.perform_later(1)
 ```
 
-The generated Worker maps `RAILWORK_QUEUE` to the `default` queue. Cloudflare calls its dedicated `queue(batch, env, ctx)` handler, which acknowledges each successful message and retries each failure. There is no public queue HTTP route. Make jobs idempotent. The adapter writes scheduled timestamps into payloads but does not implement Cloudflare delayed delivery.
+The generated Worker maps `RAILWORK_QUEUE` to the `default` queue. Cloudflare calls its dedicated `queue(batch, env, ctx)` handler, which acknowledges each successful message and retries each failure. There is no public queue HTTP route. Make jobs idempotent. To configure multiple named queues or Cron Triggers, see [Background execution](docs/background.md). Missing producers fail explicitly. Delayed Active Job enqueue is not supported; it raises rather than publishing immediately.
 
 ## Compatibility and runtime guardrails
 
