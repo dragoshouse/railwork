@@ -1,7 +1,7 @@
 PATH
   remote: ../../gems/railwork-d1
   specs:
-    railwork-d1 (0.2.0)
+    railwork-d1 (0.3.0.alpha.1)
       railwork (= 0.3.0.alpha.1)
 
 PATH
