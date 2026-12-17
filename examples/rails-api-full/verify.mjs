@@ -799,7 +799,7 @@ export default {
 
   writeFileSync(join(scratch, "harness.js"), harnessJs);
   writeFileSync(join(scratch, "host.mjs"), readFileSync(join(distDir, "host/index.js")));
-  for (const mod of ["abi.js", "abi_generated.js"]) {
+  for (const mod of ["abi.js", "abi_generated.js", "http.js"]) {
     const path = join(distDir, "host", mod);
     if (existsSync(path)) cpSync(path, join(scratch, mod));
   }
@@ -829,7 +829,7 @@ export default {
       modules: true,
       modulesRoot: scratch,
       modulesRules: [
-        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js"] },
+        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js"] },
         { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
       ],
       d1Databases: { DB: "railwork-local", INVENTORY: "railwork-inventory" },

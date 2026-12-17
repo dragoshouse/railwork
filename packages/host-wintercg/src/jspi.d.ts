@@ -39,5 +39,9 @@ export interface RailworkHostOptions {
   env?: Record<string, unknown>;
   kv?: RailworkKVBinding;
   queues?: Record<string, RailworkQueueBinding>;
+  maxRequestBodyBytes?: number;
+  maxResponseBodyBytes?: number;
+  maxOutboundBodyBytes?: number;
+  outboundTimeoutMs?: number;
   fetch?: typeof globalThis.fetch;
 }

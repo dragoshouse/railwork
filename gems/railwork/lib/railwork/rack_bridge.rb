@@ -11,6 +11,9 @@ end
 
 module Railwork
   module RackBridge
+    class ResponseTooLarge < StandardError; end
+    private_constant :ResponseTooLarge
+
     @app = nil
     @boot_error = nil
 
@@ -30,13 +33,23 @@ module Railwork
         env = build_env(method, path, query, headers, body)
         status, resp_headers, resp_body = @app.call(env)
 
+        status = status.to_i
         flat_headers = flatten_headers(resp_headers)
-        chunks = collect_body(resp_body)
-
-        [status.to_i, flat_headers, chunks.join]
+        if status == 204
+          flat_headers.reject! { |key, _| key == "content-length" || key == "transfer-encoding" }
+        end
+        skip_body = env["REQUEST_METHOD"] == "HEAD" || (100..199).cover?(status) || [204, 205, 304].include?(status)
+        output = skip_body ? +"".b : collect_body(resp_body)
+        [status, flat_headers, output]
+      rescue ResponseTooLarge
+        [502, [["content-type", "text/plain; charset=utf-8"]], "Railwork response exceeds configured body limit"]
       ensure
-        if defined?(Railwork::TCPSocket) && Railwork::TCPSocket.respond_to?(:close_all!)
-          Railwork::TCPSocket.close_all!
+        begin
+          resp_body.close if resp_body.respond_to?(:close)
+        ensure
+          if defined?(Railwork::TCPSocket) && Railwork::TCPSocket.respond_to?(:close_all!)
+            Railwork::TCPSocket.close_all!
+          end
         end
       end
 
@@ -136,13 +149,17 @@ module Railwork
       end
 
       def collect_body(resp_body)
-        chunks = []
-        begin
-          resp_body.each { |chunk| chunks << chunk.to_s }
-        ensure
-          resp_body.close if resp_body.respond_to?(:close)
+        output = +"".b
+        limit = Integer(ENV["RAILWORK_MAX_RESPONSE_BODY_BYTES"] || "8388608", 10)
+        raise ArgumentError, "invalid Railwork response body limit" unless (1..33_554_432).cover?(limit)
+
+        resp_body.each do |chunk|
+          raise TypeError, "Rack response chunks must be Strings" unless chunk.is_a?(String)
+          raise ResponseTooLarge if chunk.bytesize > limit - output.bytesize
+
+          output << chunk.b
         end
-        chunks
+        output
       end
 
       def evaluate_config_ru(source, path)

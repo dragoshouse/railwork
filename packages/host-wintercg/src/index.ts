@@ -8,9 +8,16 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const susp = <T extends (...a: any[]) => any>(fn: T): T => (typeof WebAssembly.Suspending === "function" ? (new WebAssembly.Suspending(fn) as unknown as T) : fn);
 const prom = <T extends (...a: any[]) => any>(fn: T): T => (typeof WebAssembly.promising === "function" ? (WebAssembly.promising(fn) as unknown as T) : fn);
 
+import { BodyLimitError, headerPairs, limit, readBody } from "./http.js";
+const MiB = 1024 * 1024;
+
 export function fillSecureRandom(provider: Pick<Crypto, "getRandomValues">, target: Uint8Array<ArrayBuffer>): void { for (let i = 0; i < target.length; i += 65536) provider.getRandomValues(target.subarray(i, i + 65536)); }
 export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebAssembly.Module, opts: RailworkHostOptions = {}) {
-  let mem!: WebAssembly.Memory, ex!: Exports, nextFd = 1;
+  let mem!: WebAssembly.Memory, ex!: Exports, nextFd = 1, activeRequest: AbortSignal | undefined;
+  const requestLimit = limit(opts.maxRequestBodyBytes ?? opts.env?.RAILWORK_MAX_REQUEST_BODY_BYTES, "request body limit", 8 * MiB, 32 * MiB);
+  const responseLimit = limit(opts.maxResponseBodyBytes ?? opts.env?.RAILWORK_MAX_RESPONSE_BODY_BYTES, "response body limit", 8 * MiB, 32 * MiB);
+  const outboundLimit = limit(opts.maxOutboundBodyBytes ?? opts.env?.RAILWORK_MAX_OUTBOUND_BODY_BYTES, "outbound body limit", 8 * MiB, 32 * MiB);
+  const outboundTimeout = limit(opts.outboundTimeoutMs ?? opts.env?.RAILWORK_OUTBOUND_TIMEOUT_MS, "outbound HTTP timeout", 30_000, 120_000);
   const socks = new Map<number, Sock>(), memKv = new Map<string, { v: Uint8Array; exp: number }>(), memQueues: Array<{ queue: string; payload: string }> = [];
   const bytes = (p: number, n: number) => new Uint8Array(mem.buffer, p, n), copy = (p: number, n: number) => (n > 0 ? bytes(p, n).slice() : new Uint8Array(0));
   const pack = (b: Uint8Array): bigint => { const p = ex.railwork_alloc(b.length); if (b.length) new Uint8Array(mem.buffer, p, b.length).set(b); return (BigInt(p >>> 0) << 32n) | BigInt(b.length >>> 0); };
@@ -36,7 +43,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     host_tcp_write: susp(async (fd: number, p: number, n: number): Promise<number> => { const st = socks.get(fd); if (!st) return -2; const d = copy(p, n); await st.w.write(d); return d.length; }),
     host_tcp_read: susp(async (fd: number, max: number): Promise<bigint> => { const st = socks.get(fd); if (!st || max <= 0) return 0n; while (st.q.length === 0) { const { done, value } = await st.r.read(); if (done) return 0n; if (value?.length) st.q = value; } const out = st.q.subarray(0, max); st.q = st.q.subarray(out.length); return pack(out); }),
     host_tcp_close: (fd: number) => { const st = socks.get(fd); if (st) { socks.delete(fd); void Promise.resolve(st.s.close()).catch(() => {}); } },
-    host_http_fetch: susp(async (rp: number, rl: number): Promise<bigint> => { try { const req = decodeOutboundHttp(copy(rp, rl)), h = new Headers(); for (const [k, v] of req.hdrs) h.append(k, v); const r = await (opts.fetch ?? globalThis.fetch)(req.url, { method: req.method, headers: h, body: req.method === "GET" || req.method === "HEAD" ? undefined : (req.body as BodyInit) }), rh: Array<[string, string]> = []; r.headers.forEach((v, k) => rh.push([k, v])); return pack(encodeHttpResponse(r.status, rh, new Uint8Array(await r.arrayBuffer()))); } catch { return 0n; } }),
+    host_http_fetch: susp(async (rp: number, rl: number): Promise<bigint> => { try { const req = decodeOutboundHttp(copy(rp, rl)), h = new Headers(); for (const [k, v] of req.hdrs) h.append(k, v); const deadline = AbortSignal.timeout(outboundTimeout), signal = activeRequest ? AbortSignal.any([deadline, activeRequest]) : deadline; const r = await (opts.fetch ?? globalThis.fetch)(req.url, { method: req.method, headers: h, signal, body: req.method === "GET" || req.method === "HEAD" ? undefined : (req.body as BodyInit) }); return pack(encodeHttpResponse(r.status, headerPairs(r.headers), await readBody(r, outboundLimit, signal))); } catch { return 0n; } }),
     host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env))),
     host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => { const k = dec.decode(copy(kp, kl)); if (opts.kv) { const v = await opts.kv.get(k, "arrayBuffer"); return v ? pack(new Uint8Array(v)) : 0n; } const e = memKv.get(k); if (!e || (e.exp > 0 && Date.now() > e.exp)) { memKv.delete(k); return 0n; } return pack(e.v); }),
     host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => { const k = dec.decode(copy(kp, kl)), v = copy(vp, vl); if (opts.kv) { if (ttl === 0xffffffff) await opts.kv.delete(k); else await opts.kv.put(k, v, ttl >= 60 ? { expirationTtl: ttl } : undefined); return 0; } if (ttl === 0xffffffff) memKv.delete(k); else memKv.set(k, { v, exp: ttl > 0 ? Date.now() + ttl * 1000 : 0 }); return 0; }),
@@ -49,7 +56,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   const inst = source instanceof WebAssembly.Module ? await WebAssembly.instantiate(source, { env: host, wasi_snapshot_preview1: wasi }) : (await WebAssembly.instantiate(source as BufferSource, { env: host, wasi_snapshot_preview1: wasi })).instance;
   ex = inst.exports as unknown as Exports; mem = ex.memory;
   const input = (frame: Uint8Array) => { const p = ex.railwork_alloc(frame.length); if (!p) throw new Error("Railwork allocation failed"); bytes(p, frame.length).set(frame); return p; };
-  const vars = Object.entries(opts.env ?? {}).filter(([k, v]) => typeof v === "string" && k.length > 0 && !/[=\0]/.test(k) && !v.includes("\0"));
+  const vars = Object.entries({ ...opts.env, RAILWORK_MAX_RESPONSE_BODY_BYTES: String(responseLimit) }).filter(([k, v]) => typeof v === "string" && k.length > 0 && !/[=\0]/.test(k) && !v.includes("\0"));
   const envFrame = enc.encode(vars.map(([k, v]) => k + "\0" + v + "\0").join(""));
   if (envFrame.length) {
     const p = input(envFrame);
@@ -59,23 +66,26 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   await prom(ex.railwork_bootstrap)();
   const dispatch = prom(ex.railwork_dispatch), dispatchJob = prom(ex.railwork_dispatch_queue);
   let lock = Promise.resolve();
-  const call = async (run: typeof dispatch, frame: Uint8Array) => {
+  const call = async (run: typeof dispatch, frame: Uint8Array, signal?: AbortSignal) => {
     const previous = lock; let release!: () => void;
     lock = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try {
+      signal?.throwIfAborted(); activeRequest = signal;
       const p = input(frame);
       let packed: bigint; try { packed = await run(p, frame.length); } finally { ex.railwork_dealloc(p, frame.length); }
       if (!packed) throw new Error("Railwork returned an empty frame");
       const rp = Number(packed >> 32n), rl = Number(packed & 0xffffffffn);
       try { return decodeHttpResponse(copy(rp, rl)); } finally { ex.railwork_dealloc(rp, rl); }
-    } finally { release(); }
+    } finally { activeRequest = undefined; release(); }
   };
   const fetch = async (req: Request): Promise<Response> => {
-    const u = new URL(req.url), hdrs: Array<[string, string]> = []; req.headers.forEach((v, k) => hdrs.push([k, v]));
-    const frame = encodeHttpRequest(req.method, u.pathname, u.search.slice(1), hdrs, new Uint8Array(await req.arrayBuffer()));
-    const resp = await call(dispatch, frame), rh = new Headers(); for (const [k, v] of resp.hdrs) rh.append(k, v);
-    return new Response(resp.body as BodyInit, { status: resp.status, headers: rh });
+    const u = new URL(req.url); let body;
+    try { body = await readBody(req, requestLimit, req.signal); } catch (e) { if (e instanceof BodyLimitError) return new Response("Railwork request exceeds configured body limit", { status: 413 }); throw e; }
+    const frame = encodeHttpRequest(req.method, u.pathname, u.search.slice(1), headerPairs(req.headers), body);
+    const resp = await call(dispatch, frame, req.signal), rh = new Headers();
+    for (const [k, v] of resp.hdrs) { if (resp.status !== 204 || (k !== "content-length" && k !== "transfer-encoding")) rh.append(k, v); }
+    return new Response(req.method === "HEAD" || [204, 205, 304].includes(resp.status) ? null : resp.body as BodyInit, { status: resp.status, headers: rh });
   };
   const queue = async (batch: RailworkQueueBatch) => {
     for (const msg of batch.messages) {
