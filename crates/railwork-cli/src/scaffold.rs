@@ -23,7 +23,7 @@ pub fn create_new_app(dir: &Path, db: Database, frontend: Option<Frontend>) -> R
         if local.join(format!("{name}.gemspec")).is_file() {
             format!("path: {:?}", local.to_string_lossy().replace('\\', "/"))
         } else {
-            "\"~> 0.2.0\"".to_owned()
+            format!("{:?}", format!("= {}", env!("CARGO_PKG_VERSION").replace('-', ".")))
         }
     };
     let gemfile = format!("source \"https://rubygems.org\"\n\ngem \"rails\", \"~> 8.0.0\"\ngem \"railwork\", {}\ngem \"{gem}\", {}, require: \"{entry}\"\n", source("railwork"), source(gem));

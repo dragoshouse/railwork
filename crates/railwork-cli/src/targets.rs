@@ -304,7 +304,7 @@ fn emit_amplify(
         out_dir.join(".amplify-hosting/deploy-manifest.json"),
         r#"{
   "version": 1,
-  "framework": { "name": "railwork", "version": "0.2.0" },
+  "framework": { "name": "railwork", "version": "__RAILWORK_VERSION__" },
   "computeResources": [
     {
       "name": "default",
@@ -316,7 +316,7 @@ fn emit_amplify(
     { "path": "/*", "target": { "kind": "Compute", "src": "default" } }
   ]
 }
-"#,
+"#.replace("__RAILWORK_VERSION__", env!("CARGO_PKG_VERSION")),
     )
     .map_err(|e| e.to_string())?;
 

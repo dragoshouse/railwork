@@ -3,7 +3,7 @@
 # Railwork: statically linked CRuby on wasm32-wasip1 for V8 isolates.
 
 module Railwork
-  VERSION = "0.2.0" unless const_defined?(:VERSION, false)
+  VERSION = "0.3.0.alpha.1" unless const_defined?(:VERSION, false)
 
   def self.wasm?
     RUBY_PLATFORM.include?("wasm")

@@ -2,7 +2,7 @@
 
 **Run Ruby APIs on V8 isolates.** Railwork targets Rails 8 and Rack on CRuby 3.3 compiled to `wasm32-wasip1`. Write your application in Ruby; you don't need to write Rust.
 
-**Status: v0.2.0 technical alpha.** Cloudflare Workers with D1 or PostgreSQL is the primary supported production target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path.
+**Status: v0.3.0-alpha.1 technical prerelease.** Cloudflare Workers with D1 or PostgreSQL is the primary supported production target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path.
 
 ## Prerequisites and installation
 
