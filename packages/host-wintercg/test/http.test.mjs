@@ -157,3 +157,24 @@ test("streamed bodies with many tiny chunks keep the exact bytes", async (t) => 
   assert.deepEqual(new Uint8Array(await actual.arrayBuffer()), Uint8Array.from({ length: 1024 }, (_, j) => j % 251));
   assert.equal(live.size, 0);
 });
+
+test("a queued body is captured before the active dispatch releases the VM", async (t) => {
+  let release, started;
+  const hold = new Promise((r) => { release = r; });
+  const ready = new Promise((r) => { started = r; });
+  const { fetch, live } = await fixture(t, async ({ url, body }) => {
+    if (url === "/first") { started(); await hold; }
+    return encodeHttpResponse(200, [], body);
+  });
+  const first = fetch(new Request("https://example.test/first"));
+  await ready;
+  const chunk = Uint8Array.of(0, 255, 42);
+  const stream = new ReadableStream({ start(c) { c.enqueue(chunk); c.close(); } });
+  const queued = fetch(new Request("https://example.test/second", { method: "POST", body: stream, duplex: "half" }));
+  await new Promise((r) => setImmediate(r));
+  chunk.fill(7);
+  release();
+  const [, response] = await Promise.all([first, queued]);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), Uint8Array.of(0, 255, 42));
+  assert.equal(live.size, 0);
+});

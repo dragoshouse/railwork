@@ -1,0 +1,11 @@
+# HTTP body copy benchmark
+
+In a single isolate, the Ruby VM remains serialized. For an idle VM the candidate copies the HTTP frame directly into the guest allocation rather than allocating and copying a complete intermediate JavaScript frame. Requests that must wait still own their bytes before the first suspension. The response owns a copy of the guest bytes as before.
+
+Build `examples/v8-hello-rack` once via `railwork build --app examples/v8-hello-rack --target cloudflare --out dist/perf-echo`. Prepare two copies of the distribution, keeping `railwork.wasm` and `worker.js` identical. In each copy, replace `host/*.js` with the output of `pnpm --filter @railwork/host-wintercg build` on the corresponding Git revision. Run:
+
+```sh
+node docs/benchmarks/http-body.mjs dist/perf-before dist/perf-after
+```
+
+The benchmark compares 160 warm local workerd requests per variant and body size, after 20 warmups per case. It reads and checks each full echo, alternates the order of the variants, and reports p50/p95/p99. This measures a sequential HTTP workload, not Rails boot, database latency or production traffic.

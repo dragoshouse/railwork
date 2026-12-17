@@ -1,4 +1,4 @@
-import { encodeHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, executeD1, encodeQueueDispatch } from "./abi.js";
+import { prepareHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, executeD1, encodeQueueDispatch } from "./abi.js";
 import { createTelemetry } from "./telemetry.js";
 export type { TelemetryEvent, TelemetrySink } from "./telemetry.js";
 import { consumeQueue, queueProducer } from "./background.js";
@@ -72,24 +72,29 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   await prom(ex.railwork_bootstrap)();
   emit?.({ kind: "boot", outcome: "ok", durationMs: time() - bootStarted, wasmMemoryBytes: mem.buffer.byteLength });
   const dispatch = prom(ex.railwork_dispatch), dispatchJob = prom(ex.railwork_dispatch_queue);
-  let lock = Promise.resolve();
-  const call = async (run: typeof dispatch, frame: Uint8Array, signal?: AbortSignal) => {
+  let lock: Promise<void> | undefined;
+  const call = async (run: typeof dispatch, frame: Uint8Array | ReturnType<typeof prepareHttpRequest>, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
     const previous = lock; let release!: () => void;
-    lock = new Promise<void>((resolve) => { release = resolve; });
-    await previous;
+    // Queued requests must own their bytes while the guest is suspended.
+    if (previous && !(frame instanceof Uint8Array)) frame = frame.finish();
+    const tail = lock = new Promise<void>((resolve) => { release = resolve; });
+    if (previous) await previous;
     try {
       signal?.throwIfAborted(); activeRequest = signal;
-      const p = input(frame);
-      let packed: bigint; try { packed = await run(p, frame.length); } finally { ex.railwork_dealloc(p, frame.length); }
+      const p = ex.railwork_alloc(frame.length); if (!p) throw new Error("Railwork allocation failed");
+      let packed: bigint;
+      try { const target = bytes(p, frame.length); if (frame instanceof Uint8Array) target.set(frame); else frame.writeInto(target); packed = await run(p, frame.length); }
+      finally { ex.railwork_dealloc(p, frame.length); }
       if (!packed) throw new Error("Railwork returned an empty frame");
       const rp = Number(packed >> 32n), rl = Number(packed & 0xffffffffn);
       try { return decodeHttpResponse(copy(rp, rl)); } finally { ex.railwork_dealloc(rp, rl); }
-    } finally { activeRequest = undefined; release(); }
+    } finally { activeRequest = undefined; if (lock === tail) lock = undefined; release(); }
   };
   const fetch = async (req: Request): Promise<Response> => {
     const u = new URL(req.url); let body;
     try { body = await readBody(req, requestLimit, req.signal); } catch (e) { if (e instanceof BodyLimitError) return new Response("Railwork request exceeds configured body limit", { status: 413 }); throw e; }
-    const frame = encodeHttpRequest(req.method, u.pathname, u.search.slice(1), headerPairs(req.headers), body);
+    const frame = prepareHttpRequest(req.method, u.pathname, u.search.slice(1), headerPairs(req.headers), body);
     const resp = await call(dispatch, frame, req.signal), rh = new Headers();
     for (const [k, v] of resp.hdrs) { if (resp.status !== 204 || (k !== "content-length" && k !== "transfer-encoding")) rh.append(k, v); }
     return new Response(req.method === "HEAD" || [204, 205, 304].includes(resp.status) ? null : resp.body as BodyInit, { status: resp.status, headers: rh });

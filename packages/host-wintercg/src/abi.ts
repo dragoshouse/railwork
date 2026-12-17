@@ -54,11 +54,14 @@ class Writer {
   }
   blob(n: Width, b: Uint8Array) { this.uint(n, b.length); this.raw(b); }
   text(n: Width, s: string) { this.blob(n, enc.encode(s)); }
-  finish() {
-    const out = new Uint8Array(this.size); let at = 0;
+  get length() { return this.size; }
+  writeInto(out: Uint8Array) {
+    if (out.length !== this.size) throw new RangeError("incorrect Railwork frame buffer size");
+    let at = 0;
     for (const b of this.chunks) { out.set(b, at); at += b.length; }
     return out;
   }
+  finish() { return this.writeInto(new Uint8Array(this.size)); }
 }
 const writeHeaders = (w: Writer, n: Width, hdrs: Headers) => {
   w.uint(n, hdrs.length);
@@ -66,11 +69,14 @@ const writeHeaders = (w: Writer, n: Width, hdrs: Headers) => {
 };
 const readHeaders = (r: Reader, n: Width) => r.list(n, (): [string, string] => [r.text(H.key), r.text(H.value)]);
 
-export function encodeHttpRequest(method: string, path: string, query: string, hdrs: Headers, body: Uint8Array) {
+export function prepareHttpRequest(method: string, path: string, query: string, hdrs: Headers, body: Uint8Array) {
   const w = new Writer();
   w.text(Q.method, method); w.text(Q.path, path); w.text(Q.query, query);
   writeHeaders(w, Q.headers, hdrs); w.blob(Q.body, body);
-  return w.finish();
+  return w;
+}
+export function encodeHttpRequest(...args: Parameters<typeof prepareHttpRequest>) {
+  return prepareHttpRequest(...args).finish();
 }
 export function decodeOutboundHttp(buf: Uint8Array) {
   const r = new Reader(buf), method = r.text(O.method), url = r.text(O.path);
