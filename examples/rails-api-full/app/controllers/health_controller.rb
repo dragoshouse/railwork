@@ -29,8 +29,8 @@ module RailsApiFull
       inventory.execute("CREATE TABLE IF NOT EXISTS stock (id INTEGER PRIMARY KEY, item TEXT, quantity INTEGER CHECK (quantity >= 0), exact_weight TEXT)")
       reading.execute("DELETE FROM reading")
       inventory.execute("DELETE FROM stock")
-      reading_insert = reading.prepare("INSERT INTO reading VALUES (?, ?)")
-      stock_insert = inventory.prepare("INSERT INTO stock VALUES (?, ?, ?, ?)")
+      reading_insert = reading.prepare("INSERT INTO reading VALUES (?, CAST(? AS TEXT))")
+      stock_insert = inventory.prepare("INSERT INTO stock VALUES (?, CAST(? AS TEXT), ?, CAST(? AS TEXT))")
       reading_ok = reading_insert.bind(1, "Lectura de prueba").run
       stock_ok = stock_insert.bind(1, "Sample part", 5, Railwork::D1.exact_text("1.2300")).run
       zero = inventory.execute("UPDATE stock SET quantity = 7 WHERE id = ?", 999)
