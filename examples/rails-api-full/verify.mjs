@@ -39,15 +39,20 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
 
 function parseArgs(argv) {
-  let distDir = resolve(repoRoot, "dist/rails-api-full"), hygieneFixture = false, buildHygiene = false;
+  let distDir = resolve(repoRoot, "dist/rails-api-full"), hygieneFixture = false, buildHygiene = false, httpVms = 1;
   let workerdBin = process.env.WORKERD_BIN;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dist") distDir = resolve(argv[++i]);
     else if (argv[i] === "--workerd") workerdBin = resolve(argv[++i]);
     else if (argv[i] === "--hygiene-fixture") hygieneFixture = true;
     else if (argv[i] === "--build-hygiene") buildHygiene = true;
+    else if (argv[i] === "--http-vms") {
+      const raw = argv[++i];
+      if (raw !== "1" && raw !== "2") throw new RangeError("--http-vms must be 1 or 2");
+      httpVms = Number(raw);
+    }
   }
-  return { distDir, workerdBin, hygieneFixture, buildHygiene };
+  return { distDir, workerdBin, hygieneFixture, buildHygiene, httpVms };
 }
 
 function buildHygieneFixture(distDir) {
@@ -706,7 +711,7 @@ async function waitForServer(url, timeoutMs = 10000) {
 }
 
 async function main() {
-  const { distDir, workerdBin: override, hygieneFixture, buildHygiene } = parseArgs(process.argv.slice(2));
+  const { distDir, workerdBin: override, hygieneFixture, buildHygiene, httpVms } = parseArgs(process.argv.slice(2));
   const require = createRequire(import.meta.url);
   const miniflarePath = require.resolve("miniflare");
   const { Miniflare } = require(miniflarePath);
@@ -731,9 +736,11 @@ async function main() {
   const harnessJs = `
 import { connect } from "cloudflare:sockets";
 import { createRailworkHost } from "./host.mjs";
+import { createHttpVmLanes } from "./http-vms.js";
 import railworkWasm from "./railwork.wasm";
 
-let hostPromise;
+let pool;
+const guests = [];
 let coldStartMs = -1, activeRequests = 0, maxActiveRequests = 0, bootId;
 const queueOutcomes = [];
 function delayedD1(db) {
@@ -746,42 +753,50 @@ function delayedD1(db) {
     } }),
   };
 }
-function getHost(env) {
-  if (!hostPromise) {
+function getPool(env) {
+  if (!pool) {
     const t0 = performance.now();
     bootId = crypto.randomUUID();
-    hostPromise = createRailworkHost(railworkWasm, {
+    pool = createHttpVmLanes((primary) => createRailworkHost(railworkWasm, {
       env: { ...env, DB: delayedD1(env.DB) },
       localQueueBindings: ["default"],
-      tcpConnect: (hostname, port, tls) =>
-        connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),
+      kv: env.BENCH_KV,
+      tcpConnect: primary ? (hostname, port, tls) =>
+        connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }) : undefined,
     }).then((h) => {
-      coldStartMs = performance.now() - t0;
+      guests.push(h);
+      if (coldStartMs < 0) coldStartMs = performance.now() - t0;
       return h;
-    });
+    }), ${httpVms});
   }
-  return hostPromise;
+  return pool;
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const host = await getHost(env);
+    const pool = getPool(env);
     if (url.pathname === "/__verify/meta") {
+      const host = await pool.background((h) => h);
       return Response.json({
         coldStartMs,
         bootId,
         maxActiveRequests,
         queueOutcomes,
         queues: host.queues,
-        wasmMemoryMb: host.exports.memory.buffer.byteLength / (1024 * 1024),
+        vmCount: guests.length,
+        wasmMemoryMb: guests.reduce((n, h) => n + h.exports.memory.buffer.byteLength, 0) / (1024 * 1024),
         jspi: { suspending: typeof WebAssembly.Suspending, promising: typeof WebAssembly.promising },
       });
     }
     activeRequests++;
     maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
     try {
-      const resp = await host.fetch(request);
+      const fn = (host) => host.fetch(request);
+      const d1Fixture = url.pathname.startsWith("/__verify/d1");
+      const result = d1Fixture || url.pathname === "/health" ? pool.http(fn, request.signal) : pool.primary(fn, request.signal);
+      ctx.waitUntil(result.then(() => {}, () => {}));
+      const resp = await result;
       const hdrs = new Headers(resp.headers);
       hdrs.set("x-railwork-cold-ms", coldStartMs.toFixed(3));
       hdrs.set("x-railwork-boot-id", bootId);
@@ -789,19 +804,18 @@ export default {
     } finally { activeRequests--; }
   },
   async queue(batch, env) {
-    const host = await getHost(env);
-    await host.queue({ messages: batch.messages.map((m) => ({
+    await getPool(env).background((host) => host.queue({ messages: batch.messages.map((m) => ({
       body: m.body,
       ack() { m.ack(); queueOutcomes.push([m.body.label, "ack"]); },
       retry() { m.retry(); queueOutcomes.push([m.body.label, "retry"]); },
-    })) });
+    })) }));
   },
 };
 `;
 
   writeFileSync(join(scratch, "harness.js"), harnessJs);
   writeFileSync(join(scratch, "host.mjs"), readFileSync(join(distDir, "host/index.js")));
-  for (const mod of ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js"]) {
+  for (const mod of ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js", "http-vms.js"]) {
     const path = join(distDir, "host", mod);
     if (existsSync(path)) cpSync(path, join(scratch, mod));
   }
@@ -831,11 +845,12 @@ export default {
       modules: true,
       modulesRoot: scratch,
       modulesRules: [
-        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js", "**/background.js", "**/telemetry.js"] },
+        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js", "**/background.js", "**/telemetry.js", "**/http-vms.js"] },
         { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
       ],
       d1Databases: { DB: "railwork-local", INVENTORY: "railwork-inventory" },
       bindings: { RAILS_MASTER_KEY: runtimeKey, RAILWORK_VERIFY_EXPECTED_KEY: runtimeKey, DATABASE_URL: runtimeDatabaseUrl, RAILWORK_VERIFY_EXPECTED_DATABASE_URL: runtimeDatabaseUrl },
+      kvNamespaces: { BENCH_KV: "railwork-bench-kv" },
       queueProducers: { RW_TEST_QUEUE: "railwork-test" },
       queueConsumers: { "railwork-test": { maxBatchSize: 2, maxBatchTimeout: 1, maxRetries: 0 } },
       compatibilityDate: "2026-07-01",
@@ -1084,6 +1099,7 @@ export default {
     console.log("[workerd] Crypto + KV Cache + ActiveJob Queue: PASS");
 
     // 6. Isolate RAM budget (Wasm linear + JS heap); host OS metrics stay informational
+    assert.equal(meta.vmCount, httpVms, "expected independent guest count");
     const wasmLinearMB = Number(meta.wasmMemoryMb);
     const jsHeapUsedMB = measureIsolateJsHeapMb(scratch);
     const isolateMemMB = wasmLinearMB + jsHeapUsedMB;

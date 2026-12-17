@@ -17,3 +17,5 @@ The OS-facing VFS applies the same exclusion policy as staging. Only Worker stri
 Per-isolate promise serialization covers input and output buffer lifetimes even across JSPI suspension. Rust rejects re-entry with 503. The internal queue handler independent of Fetch acknowledges success and retries failure. Cloudflare is the primary target; other emitters do not have verified equivalent queue integrations.
 
 The checked-in CRuby declarations are the default. With `RAILWORK_LIBRUBY_HEADERS` set, bindgen-cli validates header-derived types on target Wasm; set `RAILWORK_LIBRUBY_ARCH_HEADERS` for arch-specific Ruby headers. This requires libclang with the WASI headers available.
+
+On Cloudflare, the default is one Ruby VM. The [experimental read lane](benchmarks/http-vm-contention.md) can put explicit, short GET/HEAD paths on an independent guest; it keeps the primary guest for PostgreSQL/TCP, writes and background handlers. This trades extra memory for isolation from slow I/O, not faster Ruby execution.

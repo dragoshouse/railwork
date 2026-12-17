@@ -102,7 +102,7 @@ fn copy_host_and_wasm(
         if hsrc.exists() {
             fs::create_dir_all(host_dir).map_err(|e| e.to_string())?;
             fs::copy(hsrc, host_dir.join("index.js")).map_err(|e| e.to_string())?;
-            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js", "telemetry.d.ts", "jspi.d.ts"] {
+            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "http-vms.js", "telemetry.js", "telemetry.d.ts", "jspi.d.ts"] {
                 let module = hsrc.with_file_name(name);
                 if module.exists() {
                     fs::copy(module, host_dir.join(name)).map_err(|e| e.to_string())?;
@@ -133,32 +133,38 @@ fn emit_cloudflare(
 
     let worker_js = r#"import { connect } from "cloudflare:sockets";
 import { createRailworkHost, workerQueueOptions } from "./host/index.js";
+import { createHttpVmLanes, httpVmCount, httpVmRoutes } from "./host/http-vms.js";
 import railworkWasm from "./railwork.wasm";
 
-let hostPromise;
-function getHost(env) {
-  hostPromise ??= createRailworkHost(railworkWasm, {
-    env,
-    kv: env?.RAILWORK_KV,
-    ...workerQueueOptions(env),
-    tcpConnect: (hostname, port, tls) =>
-      connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),
-  });
-  return hostPromise;
+let runtime;
+function getRuntime(env) {
+  if (!runtime) {
+    const count = httpVmCount(env?.RAILWORK_HTTP_VMS);
+    const routes = httpVmRoutes(env?.RAILWORK_HTTP_VM_ROUTES, count);
+    const pool = createHttpVmLanes((primary) => createRailworkHost(railworkWasm, {
+      env, kv: env?.RAILWORK_KV, ...workerQueueOptions(env),
+      tcpConnect: primary ? (hostname, port, tls) =>
+        connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }) : undefined,
+    }), count);
+    runtime = { pool, routes, count };
+  }
+  return runtime;
 }
 
 export default {
-  async fetch(request, env) {
-    const host = await getHost(env);
-    return host.fetch(request);
+  async fetch(request, env, ctx) {
+    const { pool, routes, count } = getRuntime(env);
+    const fn = (host) => host.fetch(request);
+    const result = count === 1 || routes.has(request.method + " " + new URL(request.url).pathname)
+      ? pool.http(fn, request.signal) : pool.primary(fn, request.signal);
+    if (count === 2) ctx.waitUntil(result.then(() => {}, () => {}));
+    return result;
   },
   async queue(batch, env, _ctx) {
-    const host = await getHost(env);
-    await host.queue(batch);
+    await getRuntime(env).pool.background((host) => host.queue(batch));
   },
   async scheduled(controller, env, _ctx) {
-    const host = await getHost(env);
-    await host.scheduled(controller);
+    await getRuntime(env).pool.background((host) => host.scheduled(controller));
   },
 };
 "#;
@@ -408,10 +414,18 @@ mod tests {
         let fake_host = root.join("host.js");
         fs::write(&fake_wasm, b"\0asm\x01\0\0\0").unwrap();
         fs::write(&fake_host, b"export function createRailworkHost(){}").unwrap();
+        fs::write(root.join("http-vms.js"), b"export function createHttpVmLanes(){}").unwrap();
 
         let cf = root.join("cf");
         emit_bundle(DeployTarget::Cloudflare, &cf, &fake_wasm, Some(&fake_host), "demo", &[]).unwrap();
-        assert!(cf.join("worker.js").exists());
+        let worker = fs::read_to_string(cf.join("worker.js")).unwrap();
+        assert!(worker.contains("httpVmCount(env?.RAILWORK_HTTP_VMS)"));
+        assert!(worker.contains("pool.http(fn, request.signal)"));
+        assert!(worker.contains("pool.primary(fn, request.signal)"));
+        assert!(worker.contains("httpVmRoutes(env?.RAILWORK_HTTP_VM_ROUTES, count)"));
+        assert!(worker.contains(".background((host) => host.queue"));
+        assert!(worker.contains(".background((host) => host.scheduled"));
+        assert!(cf.join("host/http-vms.js").exists());
         assert!(cf.join("wrangler.toml").exists());
         assert!(cf.join("railwork.wasm").exists());
 
