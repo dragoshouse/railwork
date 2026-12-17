@@ -232,10 +232,18 @@ fn build_app(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("railwork-app");
-    let d1 = load_d1_config(&app_dir, db == Some("d1"), app_name)?;
-    targets::emit_bundle(target, &out_dir, &final_wasm, Some(&host_js), app_name, d1.as_ref())?;
+    let d1 = load_d1_configs(&app_dir, db == Some("d1"), app_name)?;
+    targets::emit_bundle(target, &out_dir, &final_wasm, Some(&host_js), app_name, &d1)?;
     println!("railwork: emitted {:?} bundle in {}", target, out_dir.display());
     Ok(())
+}
+
+fn load_d1_configs(app: &std::path::Path, forced: bool, name: &str) -> Result<Vec<D1Config>, String> {
+    match fs::read_to_string(app.join("config/railwork.d1.json")) {
+        Ok(raw) => targets::parse_d1_configs(&raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(load_d1_config(app, forced, name)?.into_iter().collect()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn load_d1_config(
@@ -251,6 +259,7 @@ fn load_d1_config(
     };
     let mut in_d1 = false;
     let mut found = false;
+    let mut binding = None;
     let mut database_name = None;
     let mut database_id = None;
     let mut database_fallback = None;
@@ -265,6 +274,7 @@ fn load_d1_config(
                 found = true;
                 break;
             }
+            binding = None;
             database_name = None;
             database_id = None;
             database_fallback = None;
@@ -273,6 +283,7 @@ fn load_d1_config(
         let value = value.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
         match key.trim() {
             "adapter" => in_d1 = matches!(value.as_str(), "railwork_d1" | "d1"),
+            "binding" => binding = Some(value),
             "database_name" => database_name = Some(value),
             "database_id" => database_id = Some(value),
             "database" => database_fallback = Some(value),
@@ -283,11 +294,14 @@ fn load_d1_config(
     if !found && !forced {
         return Ok(None);
     }
-    Ok(Some(D1Config {
+    let config = D1Config {
+        binding: binding.unwrap_or_else(|| "DB".to_string()),
         database_name: database_name
             .or(database_fallback)
             .unwrap_or_else(|| app_name.to_string()),
         database_id: database_id
             .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string()),
-    }))
+    };
+    config.validate()?;
+    Ok(Some(config))
 }

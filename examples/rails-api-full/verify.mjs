@@ -832,7 +832,7 @@ export default {
         { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js"] },
         { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
       ],
-      d1Databases: { DB: "railwork-local" },
+      d1Databases: { DB: "railwork-local", INVENTORY: "railwork-inventory" },
       bindings: { RAILS_MASTER_KEY: runtimeKey, RAILWORK_VERIFY_EXPECTED_KEY: runtimeKey, DATABASE_URL: runtimeDatabaseUrl, RAILWORK_VERIFY_EXPECTED_DATABASE_URL: runtimeDatabaseUrl },
       queueProducers: { RW_TEST_QUEUE: "railwork-test" },
       queueConsumers: { "railwork-test": { maxBatchSize: 2, maxBatchTimeout: 1, maxRetries: 0 } },
@@ -934,6 +934,16 @@ export default {
     assert.equal(selected.rows[0][3], null);
     assert.deepEqual(selected.rows.slice(1).map((r) => r[0]), ["batch-a", "batch-b"]);
     console.log("[workerd] D1 typed params + atomic batch commit + SELECT: PASS");
+
+    const publicD1 = await (await expectStatus(await fetch(`${baseUrl}/__verify/d1-client`, { method: "POST", headers: commonHeaders }), 200, "public D1 client")).json();
+    assert.deepEqual(publicD1.reading, [["Lectura de prueba"]]);
+    assert.deepEqual(publicD1.stock, [["Sample part", "1.2300"]]);
+    assert.deepEqual(publicD1.large_exact, [["9007199254740993"]]);
+    assert.equal(publicD1.reading_meta[0].changes, 1);
+    assert.equal(publicD1.stock_meta[0].changes, 1);
+    assert.equal(publicD1.zero_meta[0].changes, 0);
+    for (const k of ["rollback", "cross_rejected", "unknown_binding", "precise", "unsafe_result"]) assert.equal(publicD1[k], true, k);
+    console.log("[workerd] Public D1 API: exact precision + metadata + atomic rollback + named binding isolation: PASS");
 
     // 2. ActiveRecord / PostgreSQL Wire Protocol CRUD
     const artCreate = await expectStatus(await fetch(`${baseUrl}/articles`, {

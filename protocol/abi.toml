@@ -45,6 +45,11 @@ last_row_id = "i64"
 columns = "array:u16:D1Column"
 rows = "array:u32:D1Cell"
 
+# Modes 1–3 preserve the legacy frame. Modes 4–6 request the same operation
+# with a length-prefixed JSON array of per-statement metadata on success.
+[D1ResultMetadata]
+statements = "text:u32"
+
 [D1Column]
 name = "text:u16"
 

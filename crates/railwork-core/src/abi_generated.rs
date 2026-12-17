@@ -21,6 +21,9 @@ pub mod d1_exec_response_frame {
     pub const COLUMNS: usize = 2;
     pub const ROWS: usize = 4;
 }
+pub mod d1_result_metadata {
+    pub const STATEMENTS: usize = 4;
+}
 pub mod d1_statement {
     pub const SQL: usize = 4;
     pub const PARAMS: usize = 2;

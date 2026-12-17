@@ -10,6 +10,8 @@ module RailsApiFull
       case [method, path]
       when ["GET", "/"], ["GET", "/health"]
         HealthController.index(env)
+      when ["POST", "/__verify/d1-client"]
+        HealthController.d1_client(env)
       when ["POST", "/__verify/d1"]
         HealthController.d1(env)
       when ["GET", "/articles"]

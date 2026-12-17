@@ -17,8 +17,41 @@ pub enum DeployTarget {
 }
 
 pub struct D1Config {
+    pub binding: String,
     pub database_name: String,
     pub database_id: String,
+}
+
+impl D1Config {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut chars = self.binding.bytes();
+        let valid = chars.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && self.binding.len() <= 255
+            && chars.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid {
+            return Err("invalid D1 binding name".into());
+        }
+        for value in [&self.database_name, &self.database_id] {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+                return Err("invalid D1 database name or ID".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn parse_d1_configs(raw: &str) -> Result<Vec<D1Config>, String> {
+    let input: Vec<serde_json::Value> = serde_json::from_str(raw)
+        .map_err(|_| "config/railwork.d1.json must be an array of D1 binding declarations")?;
+    let mut bindings = std::collections::HashSet::new();
+    input.into_iter().map(|item| {
+        let field = |name: &str| item.get(name).and_then(|v| v.as_str()).map(str::to_owned)
+            .ok_or_else(|| format!("D1 declaration missing string {name}"));
+        let config = D1Config { binding: field("binding")?, database_name: field("database_name")?, database_id: field("database_id")? };
+        config.validate()?;
+        if !bindings.insert(config.binding.clone()) { return Err("duplicate D1 binding".into()); }
+        Ok(config)
+    }).collect()
 }
 
 pub fn emit_bundle(
@@ -27,7 +60,7 @@ pub fn emit_bundle(
     wasm_src: &Path,
     host_js_src: Option<&Path>,
     app_name: &str,
-    d1: Option<&D1Config>,
+    d1: &[D1Config],
 ) -> Result<(), String> {
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     match target {
@@ -73,7 +106,7 @@ fn emit_cloudflare(
     wasm_src: &Path,
     host_js_src: Option<&Path>,
     app_name: &str,
-    d1: Option<&D1Config>,
+    d1: &[D1Config],
 ) -> Result<(), String> {
     copy_host_and_wasm(
         wasm_src,
@@ -111,10 +144,10 @@ export default {
 "#;
     fs::write(out_dir.join("worker.js"), worker_js).map_err(|e| e.to_string())?;
 
-    let d1_binding = d1.map(|config| format!(
-        "\n[[d1_databases]]\nbinding = \"DB\"\ndatabase_name = \"{}\"\ndatabase_id = \"{}\"\n",
-        config.database_name, config.database_id
-    )).unwrap_or_default();
+    let d1_binding: String = d1.iter().map(|config| format!(
+        "\n[[d1_databases]]\nbinding = \"{}\"\ndatabase_name = \"{}\"\ndatabase_id = \"{}\"\n",
+        config.binding, config.database_name, config.database_id
+    )).collect();
     let wrangler_toml = format!(
         r#"name = "{app_name}"
 main = "worker.js"
@@ -357,25 +390,25 @@ mod tests {
         fs::write(&fake_host, b"export function createRailworkHost(){}").unwrap();
 
         let cf = root.join("cf");
-        emit_bundle(DeployTarget::Cloudflare, &cf, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        emit_bundle(DeployTarget::Cloudflare, &cf, &fake_wasm, Some(&fake_host), "demo", &[]).unwrap();
         assert!(cf.join("worker.js").exists());
         assert!(cf.join("wrangler.toml").exists());
         assert!(cf.join("railwork.wasm").exists());
 
         let vc = root.join("vc");
-        emit_bundle(DeployTarget::Vercel, &vc, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        emit_bundle(DeployTarget::Vercel, &vc, &fake_wasm, Some(&fake_host), "demo", &[]).unwrap();
         assert!(vc.join(".vercel/output/config.json").exists());
         assert!(vc.join(".vercel/output/functions/index.func/.vc-config.json").exists());
         assert!(vc.join(".vercel/output/functions/index.func/index.js").exists());
 
         let nl = root.join("nl");
-        emit_bundle(DeployTarget::Netlify, &nl, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        emit_bundle(DeployTarget::Netlify, &nl, &fake_wasm, Some(&fake_host), "demo", &[]).unwrap();
         assert!(nl.join(".netlify/edge-functions/railwork.js").exists());
         assert!(nl.join(".netlify/edge-functions/manifest.json").exists());
         assert!(nl.join("netlify.toml").exists());
 
         let amp = root.join("amp");
-        emit_bundle(DeployTarget::Amplify, &amp, &fake_wasm, Some(&fake_host), "demo", None).unwrap();
+        emit_bundle(DeployTarget::Amplify, &amp, &fake_wasm, Some(&fake_host), "demo", &[]).unwrap();
         assert!(amp.join(".amplify-hosting/deploy-manifest.json").exists());
         assert!(amp.join(".amplify-hosting/compute/default/index.mjs").exists());
 

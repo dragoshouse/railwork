@@ -1,4 +1,4 @@
-import { encodeHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, decodeD1Request, encodeD1Response, encodeD1Error, encodeQueueDispatch } from "./abi.js";
+import { encodeHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, executeD1, encodeQueueDispatch } from "./abi.js";
 // Railwork WinterCG JSPI host (< 130 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
 import type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket } from "./jspi.js";
 export type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket, RailworkKVBinding, RailworkQueueBinding } from "./jspi.js";
@@ -36,14 +36,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     host_tcp_read: susp(async (fd: number, max: number): Promise<bigint> => { const st = socks.get(fd); if (!st || max <= 0) return 0n; while (st.q.length === 0) { const { done, value } = await st.r.read(); if (done) return 0n; if (value?.length) st.q = value; } const out = st.q.subarray(0, max); st.q = st.q.subarray(out.length); return pack(out); }),
     host_tcp_close: (fd: number) => { const st = socks.get(fd); if (st) { socks.delete(fd); void Promise.resolve(st.s.close()).catch(() => {}); } },
     host_http_fetch: susp(async (rp: number, rl: number): Promise<bigint> => { try { const req = decodeOutboundHttp(copy(rp, rl)), h = new Headers(); for (const [k, v] of req.hdrs) h.append(k, v); const r = await (opts.fetch ?? globalThis.fetch)(req.url, { method: req.method, headers: h, body: req.method === "GET" || req.method === "HEAD" ? undefined : (req.body as BodyInit) }), rh: Array<[string, string]> = []; r.headers.forEach((v, k) => rh.push([k, v])); return pack(encodeHttpResponse(r.status, rh, new Uint8Array(await r.arrayBuffer()))); } catch { return 0n; } }),
-    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => {
-      try {
-        const { binding, mode, stmts } = decodeD1Request(copy(rp, rl));
-        const db = (opts.env as Record<string, any> | undefined)?.[binding]; if (!db) throw new Error(`missing D1 binding ${binding}`);
-        let result; if (mode === 3) { const rs = await db.batch(stmts.map((s) => db.prepare(s.sql).bind(...s.params))); result = { results: [], meta: { changes: rs.reduce((a: number, r: any) => a + Number(r.meta?.changes || 0), 0), last_row_id: rs.at(-1)?.meta?.last_row_id || 0 } }; } else { const s = stmts[0]; result = await db.prepare(s.sql).bind(...s.params)[mode === 2 ? "run" : "all"](); }
-        return pack(encodeD1Response(result.results || [], Number(result.meta?.changes || 0), Number(result.meta?.last_row_id || 0)));
-      } catch (e) { return pack(encodeD1Error(e instanceof Error ? e.message : String(e))); }
-    }),
+    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env))),
     host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => { const k = dec.decode(copy(kp, kl)); if (opts.kv) { const v = await opts.kv.get(k, "arrayBuffer"); return v ? pack(new Uint8Array(v)) : 0n; } const e = memKv.get(k); if (!e || (e.exp > 0 && Date.now() > e.exp)) { memKv.delete(k); return 0n; } return pack(e.v); }),
     host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => { const k = dec.decode(copy(kp, kl)), v = copy(vp, vl); if (opts.kv) { if (ttl === 0xffffffff) await opts.kv.delete(k); else await opts.kv.put(k, v, ttl >= 60 ? { expirationTtl: ttl } : undefined); return 0; } if (ttl === 0xffffffff) memKv.delete(k); else memKv.set(k, { v, exp: ttl > 0 ? Date.now() + ttl * 1000 : 0 }); return 0; }),
     host_queue_send: susp(async (qp: number, ql: number, pp: number, pl: number): Promise<number> => { const q = dec.decode(copy(qp, ql)), payload = dec.decode(copy(pp, pl)); if (opts.queues?.[q]) await opts.queues[q].send(payload); else memQueues.push({ queue: q, payload }); return 0; }),

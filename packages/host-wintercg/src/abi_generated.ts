@@ -21,6 +21,9 @@ export const D1ExecResponseFrame = {
   columns: 2,
   rows: 4,
 } as const;
+export const D1ResultMetadata = {
+  statements: 4,
+} as const;
 export const D1Statement = {
   sql: 4,
   params: 2,

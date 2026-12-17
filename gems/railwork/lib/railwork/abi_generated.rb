@@ -24,6 +24,9 @@ module Railwork
       columns: [2, "v"].freeze,
       rows: [4, "V"].freeze,
     }.freeze
+    D1_RESULT_METADATA = {
+      statements: [4, "V"].freeze,
+    }.freeze
     D1_STATEMENT = {
       sql: [4, "V"].freeze,
       params: [2, "v"].freeze,

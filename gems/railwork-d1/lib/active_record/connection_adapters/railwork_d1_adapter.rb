@@ -1,21 +1,17 @@
 # frozen_string_literal: true
 
-require "railwork/abi_generated"
+require "railwork/d1"
 
 module Railwork
   D1BatchIsolationError = Class.new(defined?(ActiveRecord::TransactionIsolationError) ? ActiveRecord::TransactionIsolationError : StandardError)
 
-  module D1
-    class Error < StandardError; end
-
-    Result = Struct.new(:changes, :last_row_id, :columns, :rows, keyword_init: true)
-  end
 end
 
 if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
   module ActiveRecord
     module ConnectionAdapters
       class RailworkD1Adapter < AbstractAdapter
+        include Railwork::D1::Wire
         ADAPTER_NAME = "SQLite"
         READ_QUERY = AbstractAdapter.build_read_query_regexp(:pragma)
         private_constant :READ_QUERY
@@ -224,87 +220,7 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
           GC.start(full_mark: true, immediate_sweep: true) if DDL_PATTERN.match?(sql.to_s)
         end
 
-        def encode_frame(mode, statements)
-          binding_name = (@config[:binding] || @config["binding"] || "DB").to_s.encode(Encoding::UTF_8).b
-          frame = +"".b
-          request = Railwork::ABI::D1_EXEC_REQUEST_FRAME
-          statement = Railwork::ABI::D1_STATEMENT
-          cell = Railwork::ABI::D1_CELL
-          frame << [binding_name.bytesize].pack(request[:binding][1]) << binding_name
-          frame << [mode, statements.length].pack(request[:mode][1] + request[:statements][1])
-          statements.each do |sql, params|
-            sql_bytes = sql.to_s.encode(Encoding::UTF_8).b
-            frame << [sql_bytes.bytesize].pack(statement[:sql][1]) << sql_bytes
-            frame << [params.length].pack(statement[:params][1])
-            params.each do |value|
-              tag, bytes = encode_param(value)
-              frame << [tag, bytes.bytesize].pack(cell[:tag][1] + cell[:payload][1]) << bytes
-            end
-          end
-          frame
-        end
-
-        def encode_param(value)
-          case value
-          when nil
-            [0, "".b]
-          when Integer
-            [1, [value].pack(Railwork::ABI::D1_CELL[:integer_value][1])]
-          when Float
-            [2, [value].pack(Railwork::ABI::D1_CELL[:float_value][1])]
-          when String
-            value.encoding == Encoding::ASCII_8BIT ? [4, value.b] : [3, value.encode(Encoding::UTF_8).b]
-          else
-            [3, value.to_s.encode(Encoding::UTF_8).b]
-          end
-        end
-
-        def decode_frame(frame)
-          pos = 0
-          take = lambda do |length|
-            raise Railwork::D1::Error, "truncated D1 response frame" if pos + length > frame.bytesize
-
-            bytes = frame.byteslice(pos, length)
-            pos += length
-            bytes
-          end
-          response = Railwork::ABI::D1_EXEC_RESPONSE_FRAME
-          cell = Railwork::ABI::D1_CELL
-          read = ->((width, directive)) { take.call(width).unpack1(directive) }
-
-          unless read.call(response[:ok]) == 1
-            message = take.call(read.call(response[:error])).force_encoding(Encoding::UTF_8)
-            raise Railwork::D1::Error, message
-          end
-
-          changes = read.call(response[:changes])
-          last_row_id = read.call(response[:last_row_id])
-          count = read.call(response[:columns])
-          name = Railwork::ABI::D1_COLUMN[:name]
-          raise Railwork::D1::Error, "invalid D1 column count" if count > (frame.bytesize - pos) / name[0]
-          columns = Array.new(count) { take.call(read.call(name)).force_encoding(Encoding::UTF_8) }
-          row_count = read.call(response[:rows])
-          if row_count > 0 && (count == 0 || row_count > (frame.bytesize - pos) / (count * (cell[:tag][0] + cell[:payload][0])))
-            raise Railwork::D1::Error, "invalid D1 row count"
-          end
-          rows = Array.new(row_count) do
-            Array.new(columns.length) do
-              tag = read.call(cell[:tag])
-              bytes = take.call(read.call(cell[:payload]))
-              case tag
-              when 0 then nil
-              when 1 then bytes.unpack1(cell[:integer_value][1])
-              when 2 then bytes.unpack1(cell[:float_value][1])
-              when 3 then bytes.force_encoding(Encoding::UTF_8)
-              when 4 then bytes.b
-              else
-                raise Railwork::D1::Error, "unknown D1 value type tag #{tag}"
-              end
-            end
-          end
-          raise Railwork::D1::Error, "trailing D1 response frame" unless pos == frame.bytesize
-          Railwork::D1::Result.new(changes: changes, last_row_id: last_row_id, columns: columns, rows: rows)
-        end
+        def d1_binding = (@config[:binding] || @config["binding"] || "DB").to_s
       end
     end
   end
