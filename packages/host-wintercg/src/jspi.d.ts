@@ -43,5 +43,6 @@ export interface RailworkHostOptions {
   maxResponseBodyBytes?: number;
   maxOutboundBodyBytes?: number;
   outboundTimeoutMs?: number;
+  localQueueBindings?: readonly string[];
   fetch?: typeof globalThis.fetch;
 }

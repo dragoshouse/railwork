@@ -1,6 +1,6 @@
 //! `Railwork::KV` & `Railwork::Queue` native bindings backed by Contract Lock v2
-//! `host_kv_get`, `host_kv_put`, `host_queue_send`, with in-memory fallback
-//! during `wizer.initialize` or native unit tests.
+//! `host_kv_get`, `host_kv_put`, `host_queue_send`. KV retains its native
+//! fallback; queues only accept delivery via an explicit host binding.
 
 #[cfg(target_arch = "wasm32")]
 use crate::asyncify;
@@ -29,7 +29,7 @@ extern "C" {
 }
 
 static mut MEM_KV: Option<BTreeMap<Vec<u8>, Vec<u8>>> = None;
-static mut MEM_QUEUE: Option<Vec<(Vec<u8>, Vec<u8>)>> = None;
+
 
 fn mem_kv() -> &'static mut BTreeMap<Vec<u8>, Vec<u8>> {
     unsafe {
@@ -40,14 +40,6 @@ fn mem_kv() -> &'static mut BTreeMap<Vec<u8>, Vec<u8>> {
     }
 }
 
-fn mem_queue() -> &'static mut Vec<(Vec<u8>, Vec<u8>)> {
-    unsafe {
-        if (*ptr::addr_of!(MEM_QUEUE)).is_none() {
-            MEM_QUEUE = Some(Vec::new());
-        }
-        (*ptr::addr_of_mut!(MEM_QUEUE)).as_mut().unwrap()
-    }
-}
 
 pub fn kv_get(key: &[u8]) -> Option<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
@@ -96,8 +88,8 @@ pub fn queue_send(queue: &[u8], payload: &[u8]) -> bool {
             };
         }
     }
-    mem_queue().push((queue.to_vec(), payload.to_vec()));
-    true
+    let _ = (queue, payload);
+    false
 }
 
 unsafe extern "C" fn rb_kv_get(argc: c_int, argv: *const Value, _recv: Value) -> Value {
@@ -171,13 +163,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kv_and_queue_in_memory_fallback() {
+    fn kv_fallback_and_queue_without_host() {
         assert!(kv_put(b"k1", b"v1", 60));
         assert_eq!(kv_get(b"k1").unwrap(), b"v1");
         assert!(kv_delete(b"k1"));
         assert!(kv_get(b"k1").is_none());
 
-        assert!(queue_send(b"default", b"{\"job\":\"Test\"}"));
-        assert_eq!(mem_queue().last().unwrap().0, b"default");
+        assert!(!queue_send(b"default", b"{\"job\":\"Test\"}"));
     }
 }

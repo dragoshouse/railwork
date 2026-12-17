@@ -86,7 +86,7 @@ fn copy_host_and_wasm(
         if hsrc.exists() {
             fs::create_dir_all(host_dir).map_err(|e| e.to_string())?;
             fs::copy(hsrc, host_dir.join("index.js")).map_err(|e| e.to_string())?;
-            for name in ["abi.js", "abi_generated.js", "http.js", "jspi.d.ts"] {
+            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "jspi.d.ts"] {
                 let module = hsrc.with_file_name(name);
                 if module.exists() {
                     fs::copy(module, host_dir.join(name)).map_err(|e| e.to_string())?;
@@ -116,7 +116,7 @@ fn emit_cloudflare(
     )?;
 
     let worker_js = r#"import { connect } from "cloudflare:sockets";
-import { createRailworkHost } from "./host/index.js";
+import { createRailworkHost, workerQueueOptions } from "./host/index.js";
 import railworkWasm from "./railwork.wasm";
 
 let hostPromise;
@@ -124,7 +124,7 @@ function getHost(env) {
   hostPromise ??= createRailworkHost(railworkWasm, {
     env,
     kv: env?.RAILWORK_KV,
-    queues: env?.RAILWORK_QUEUE ? { default: env.RAILWORK_QUEUE } : undefined,
+    ...workerQueueOptions(env),
     tcpConnect: (hostname, port, tls) =>
       connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }),
   });
@@ -139,6 +139,10 @@ export default {
   async queue(batch, env, _ctx) {
     const host = await getHost(env);
     await host.queue(batch);
+  },
+  async scheduled(controller, env, _ctx) {
+    const host = await getHost(env);
+    await host.scheduled(controller);
   },
 };
 "#;

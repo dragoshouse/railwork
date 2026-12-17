@@ -1,4 +1,6 @@
 import { encodeHttpRequest, encodeHttpResponse, decodeHttpResponse, decodeOutboundHttp, executeD1, encodeQueueDispatch } from "./abi.js";
+import { consumeQueue, queueProducer } from "./background.js";
+export { workerQueueOptions } from "./background.js";
 // Railwork WinterCG JSPI host (< 130 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
 import type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket } from "./jspi.js";
 export type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket, RailworkKVBinding, RailworkQueueBinding } from "./jspi.js";
@@ -19,6 +21,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   const outboundLimit = limit(opts.maxOutboundBodyBytes ?? opts.env?.RAILWORK_MAX_OUTBOUND_BODY_BYTES, "outbound body limit", 8 * MiB, 32 * MiB);
   const outboundTimeout = limit(opts.outboundTimeoutMs ?? opts.env?.RAILWORK_OUTBOUND_TIMEOUT_MS, "outbound HTTP timeout", 30_000, 120_000);
   const socks = new Map<number, Sock>(), memKv = new Map<string, { v: Uint8Array; exp: number }>(), memQueues: Array<{ queue: string; payload: string }> = [];
+  const sendQueue = queueProducer(opts, memQueues);
   const bytes = (p: number, n: number) => new Uint8Array(mem.buffer, p, n), copy = (p: number, n: number) => (n > 0 ? bytes(p, n).slice() : new Uint8Array(0));
   const pack = (b: Uint8Array): bigint => { const p = ex.railwork_alloc(b.length); if (b.length) new Uint8Array(mem.buffer, p, b.length).set(b); return (BigInt(p >>> 0) << 32n) | BigInt(b.length >>> 0); };
   const host = {
@@ -47,7 +50,7 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env))),
     host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => { const k = dec.decode(copy(kp, kl)); if (opts.kv) { const v = await opts.kv.get(k, "arrayBuffer"); return v ? pack(new Uint8Array(v)) : 0n; } const e = memKv.get(k); if (!e || (e.exp > 0 && Date.now() > e.exp)) { memKv.delete(k); return 0n; } return pack(e.v); }),
     host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => { const k = dec.decode(copy(kp, kl)), v = copy(vp, vl); if (opts.kv) { if (ttl === 0xffffffff) await opts.kv.delete(k); else await opts.kv.put(k, v, ttl >= 60 ? { expirationTtl: ttl } : undefined); return 0; } if (ttl === 0xffffffff) memKv.delete(k); else memKv.set(k, { v, exp: ttl > 0 ? Date.now() + ttl * 1000 : 0 }); return 0; }),
-    host_queue_send: susp(async (qp: number, ql: number, pp: number, pl: number): Promise<number> => { const q = dec.decode(copy(qp, ql)), payload = dec.decode(copy(pp, pl)); if (opts.queues?.[q]) await opts.queues[q].send(payload); else memQueues.push({ queue: q, payload }); return 0; }),
+    host_queue_send: susp((qp: number, ql: number, pp: number, pl: number) => sendQueue(dec.decode(copy(qp, ql)), dec.decode(copy(pp, pl)))),
     host_fd_write: (fd: number, p: number, n: number) => { console[fd === 2 ? "error" : "log"](dec.decode(bytes(p, n)).replace(/\n$/, "")); return 0; },
     host_time_ns: () => BigInt(Date.now()) * 1000000n,
     host_proc_exit: (c: number): never => { throw new Error(`host proc_exit(${c})`); },
@@ -87,13 +90,10 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     for (const [k, v] of resp.hdrs) { if (resp.status !== 204 || (k !== "content-length" && k !== "transfer-encoding")) rh.append(k, v); }
     return new Response(req.method === "HEAD" || [204, 205, 304].includes(resp.status) ? null : resp.body as BodyInit, { status: resp.status, headers: rh });
   };
-  const queue = async (batch: RailworkQueueBatch) => {
-    for (const msg of batch.messages) {
-      let ok = false;
-      try { ok = (await call(dispatchJob, encodeQueueDispatch(msg.body))).status === 200; }
-      catch { /* Dispatch failures must be retried too. */ }
-      if (ok) msg.ack(); else msg.retry();
-    }
+  const background = async (event: unknown) => (await call(dispatchJob, encodeQueueDispatch(event))).status === 200;
+  const queue = (batch: RailworkQueueBatch) => consumeQueue(batch, (body) => background({ type: "job", body }));
+  const scheduled = async ({ cron, scheduledTime }: { cron: string; scheduledTime: number }) => {
+    if (!(await background({ type: "scheduled", cron, scheduled_time: scheduledTime }))) throw new Error("Railwork scheduled event failed");
   };
-  return { instance: inst, exports: ex, fetch, queue, kv: memKv, queues: memQueues };
+  return { instance: inst, exports: ex, fetch, queue, scheduled, kv: memKv, queues: memQueues };
 }
