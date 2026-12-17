@@ -1,0 +1,51 @@
+{
+  "scope": "Warm, sequential local workerd HTTP, alternating order; response read in full",
+  "route": "/echo",
+  "node": "v22.23.1",
+  "workerd": "1.20260701.1",
+  "wasmSha256": "76ad6dba1d1d15bd312cbea9eee6d4cb1db69d9de31cfe58950c87bfe634e311",
+  "results": {
+    "1024": {
+      "baseline": {
+        "count": 160,
+        "p50Ms": 6.83,
+        "p95Ms": 9.84,
+        "p99Ms": 16.02
+      },
+      "candidate": {
+        "count": 160,
+        "p50Ms": 6.76,
+        "p95Ms": 10.77,
+        "p99Ms": 22.07
+      }
+    },
+    "262144": {
+      "baseline": {
+        "count": 160,
+        "p50Ms": 13.03,
+        "p95Ms": 27.92,
+        "p99Ms": 35.42
+      },
+      "candidate": {
+        "count": 160,
+        "p50Ms": 12.76,
+        "p95Ms": 23.52,
+        "p99Ms": 28.46
+      }
+    },
+    "2097152": {
+      "baseline": {
+        "count": 160,
+        "p50Ms": 52.48,
+        "p95Ms": 73.38,
+        "p99Ms": 102.03
+      },
+      "candidate": {
+        "count": 160,
+        "p50Ms": 50.16,
+        "p95Ms": 81.02,
+        "p99Ms": 93.36
+      }
+    }
+  }
+}
