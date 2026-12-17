@@ -19,3 +19,10 @@ node docs/benchmarks/http-vm-contention.mjs --dist dist/rails-api-full --vms 1 -
 node docs/benchmarks/http-vm-contention.mjs --dist dist/rails-api-full --vms 2 --rounds 20
 node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --http-vms 2
 ```
+
+[Raw local results](http-vm-contention-workerd.json): three paired runs, alternating execution order, 3000 verified responses. Median of the three run p95s while the lane was contended:
+
+- Health: 193.47 → 100.13 ms.
+- Short D1 reads: 186.01 → 95.4 ms.
+
+Both configurations passed the workerd fixture's D1/PG mixed workload, queue acknowledgments and protected HTTP queue route. A generic shared pool was not used: a mixed D1/PostgreSQL test did not complete reliably under that design. The committed implementation reserves the original lane for PostgreSQL and all other non-selected work.
