@@ -125,3 +125,23 @@ test("outbound fetch preserves individual cookie fields and rejects oversized da
   await fetch(new Request("https://example.test/"));
   assert.equal(live.size, 0);
 });
+
+test("outbound deadline aborts fetch and lets subsequent requests finish", async (t) => {
+  let sawAbort = false;
+  const { fetch, live } = await fixture(t, async ({ url }, { outbound }) => {
+    if (url === "/slow") assert.equal(await outbound(), null);
+    return encodeHttpResponse(200, [], new Uint8Array());
+  }, { outboundTimeoutMs: 5, fetch: async (_url, { signal }) => new Promise((_, reject) => {
+    const failsafe = setTimeout(() => reject(new Error("no abort signal")), 500);
+    signal.addEventListener("abort", () => {
+      sawAbort = true;
+      clearTimeout(failsafe);
+      reject(signal.reason);
+    }, { once: true });
+  }) });
+  const slow = fetch(new Request("https://example.test/slow"));
+  const next = fetch(new Request("https://example.test/next"));
+  assert.deepEqual((await Promise.all([slow, next])).map((r) => r.status), [200, 200]);
+  assert.ok(sawAbort);
+  assert.equal(live.size, 0);
+});
