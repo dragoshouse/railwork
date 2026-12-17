@@ -8,14 +8,28 @@ export const limit = (raw: unknown, name: string, fallback: number, max: number)
 export async function readBody(message: Request | Response, max: number, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!message.body) return empty;
-  const r = message.body.getReader(), chunks: Uint8Array[] = []; let size = 0, done = false;
+  const r = message.body.getReader(); let buffer = empty, size = 0, done = false;
   const cancel = () => { void r.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
   try {
     if (Number(message.headers.get("content-length")) > max) throw new BodyLimitError();
-    for (;;) { const next = await r.read(); signal.throwIfAborted(); if (next.done) { done = true; break; } size += next.value.length; if (size > max) throw new BodyLimitError(); if (next.value.length) chunks.push(next.value); }
-    if (chunks.length < 2) return chunks[0] ?? empty;
-    const out = new Uint8Array(size); let at = 0; for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; } return out;
+    for (;;) {
+      const next = await r.read();
+      signal.throwIfAborted();
+      if (next.done) { done = true; break; }
+      const chunk = next.value, end = size + chunk.byteLength;
+      if (end > max) throw new BodyLimitError();
+      if (!chunk.byteLength) continue;
+      if (!size) { buffer = chunk; size = end; continue; }
+      if (end > buffer.byteLength) {
+        const expanded = new Uint8Array(Math.min(max, Math.max(end, buffer.byteLength * 2)));
+        expanded.set(buffer.subarray(0, size));
+        buffer = expanded;
+      }
+      buffer.set(chunk, size);
+      size = end;
+    }
+    return buffer.subarray(0, size);
   } finally { signal.removeEventListener("abort", cancel); if (!done) cancel(); r.releaseLock(); }
 }
 export function headerPairs(headers: Headers): Array<[string, string]> {

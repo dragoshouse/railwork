@@ -145,3 +145,15 @@ test("outbound deadline aborts fetch and lets subsequent requests finish", async
   assert.ok(sawAbort);
   assert.equal(live.size, 0);
 });
+
+test("streamed bodies with many tiny chunks keep the exact bytes", async (t) => {
+  const { fetch, live } = await fixture(t, ({ body }) => encodeHttpResponse(200, [], body), { maxRequestBodyBytes: 1024 });
+  let i = 0;
+  const body = new ReadableStream({ pull(c) {
+    if (i === 1024) c.close();
+    else c.enqueue(Uint8Array.of(i++ % 251));
+  } });
+  const actual = await fetch(new Request("https://example.test/", { method: "POST", body, duplex: "half" }));
+  assert.deepEqual(new Uint8Array(await actual.arrayBuffer()), Uint8Array.from({ length: 1024 }, (_, j) => j % 251));
+  assert.equal(live.size, 0);
+});
