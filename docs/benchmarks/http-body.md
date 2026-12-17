@@ -9,3 +9,5 @@ node docs/benchmarks/http-body.mjs dist/perf-before dist/perf-after
 ```
 
 The benchmark compares 160 warm local workerd requests per variant and body size, after 20 warmups per case. It reads and checks each full echo, alternates the order of the variants, and reports p50/p95/p99. This measures a sequential HTTP workload, not Rails boot, database latency or production traffic.
+
+For a second workload using the prebuilt `examples/rails-api-full` verification Wasm, pass `--discard`. It posts synthetic bodies to an unmatched route and checks the complete JSON 404 in both variants. The guest receives the request but the application neither parses nor echoes its body. [Raw timings](http-body-workerd.json) are a single local run; the 256 KiB p95 worsened, so the results do not establish a general tail-latency improvement. The 2 MiB case showed a lower median and p95.

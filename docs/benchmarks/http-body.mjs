@@ -5,8 +5,10 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 
-const [baselinePath, candidatePath] = process.argv.slice(2);
-if (!candidatePath) throw new Error("Usage: node benchmark-http-body.mjs BASELINE_DIST CANDIDATE_DIST");
+const [baselinePath, candidatePath, mode] = process.argv.slice(2);
+if (!candidatePath || (mode && mode !== "--discard")) throw new Error("Usage: node http-body.mjs BASELINE_DIST CANDIDATE_DIST [--discard]");
+const discard = mode === "--discard";
+const route = discard ? "/benchmark-ignore-body" : "/echo";
 const require = createRequire(import.meta.url);
 const { Miniflare } = require("miniflare");
 const workerd = createRequire(require.resolve("miniflare"))("workerd/package.json").version;
@@ -34,16 +36,21 @@ try {
     for (let i = -20; i < 160; i++) {
       for (const j of i % 4 === 0 || i % 4 === 3 ? [0, 1] : [1, 0]) {
         const t = performance.now();
-        const response = await instances[j].dispatchFetch("http://127.0.0.1/echo", { method: "POST", body });
+        const response = await instances[j].dispatchFetch("http://127.0.0.1" + route, { method: "POST", body });
         const received = Buffer.from(await response.arrayBuffer());
         const ms = performance.now() - t;
-        assert.equal(response.status, 200);
-        assert.equal(response.headers.get("x-railwork-echo-length"), String(size));
-        assert.equal(Buffer.compare(received, body), 0);
+        if (discard) {
+          assert.equal(response.status, 404);
+          assert.equal(JSON.parse(received.toString()).path, route);
+        } else {
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("x-railwork-echo-length"), String(size));
+          assert.equal(Buffer.compare(received, body), 0);
+        }
         if (i >= 0) samples[j].push(ms);
       }
     }
     results[size] = { baseline: stats(samples[0]), candidate: stats(samples[1]) };
   }
 } finally { await Promise.all(instances.map((mf) => mf.dispose())); }
-console.log(JSON.stringify({ scope: "Warm, sequential local workerd HTTP, alternating order; response read in full", node: process.version, workerd, wasmSha256: sha(dirs[0]), results }, null, 2));
+console.log(JSON.stringify({ scope: "Warm, sequential local workerd HTTP, alternating order; response read in full", route, node: process.version, workerd, wasmSha256: sha(dirs[0]), results }, null, 2));
