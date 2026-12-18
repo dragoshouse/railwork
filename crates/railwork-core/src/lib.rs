@@ -131,7 +131,7 @@ extern "C" fn bootstrap_entry(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
     load_gem_bridge_from_vfs();
     if asyncify::in_wizer_init() && vfs::file_exists("/app/config/railwork.preload.rb") {
         let ready = ruby_ffi::eval_protect(
-            "path = '/app/config/railwork.preload.rb'; eval(Railwork::RackBridge.read_app_file(path), TOPLEVEL_BINDING, path, 1); Railwork::RackBridge.app ? true : false"
+            "path = '/app/config/railwork.preload.rb'; eval(Railwork::RackBridge.read_ruby_source(path), TOPLEVEL_BINDING, path, 1); Railwork::RackBridge.app ? true : false"
         ).expect("railwork: snapshot preload failed");
         // Only an application that explicitly registers a ready Rack app in the
         // optional preload can skip config.ru. Other apps get a normal runtime boot.

@@ -6,11 +6,35 @@ require "json"
 module Railwork
   module D1
     class Error < StandardError; end
+    class ValidationError < Error; end
+    class EncodingError < ValidationError; end
     class PrecisionError < Error; end
     class BindingError < Error; end
     class OutcomeUnknown < Error; end
     class ResultUnavailable < Error; end
     MAX_SAFE_INTEGER = (1 << 53) - 1
+
+    def self.text(value)
+      raise TypeError, "expected a String for D1 text" unless value.is_a?(String)
+
+      if value.encoding == Encoding::ASCII_8BIT
+        decoded = value.dup.force_encoding(Encoding::UTF_8)
+        raise Railwork::D1::EncodingError, "invalid UTF-8 sequence for D1 text" unless decoded.valid_encoding?
+
+        return decoded.freeze
+      end
+      raise Railwork::D1::EncodingError, "invalid string encoding for D1 text" unless value.valid_encoding?
+
+      value.encode(Encoding::UTF_8).freeze
+    rescue ::EncodingError
+      raise Railwork::D1::EncodingError, "invalid UTF-8 sequence for D1 text"
+    end
+
+    def self.blob(value)
+      raise TypeError, "expected a String for D1 blob" unless value.is_a?(String)
+
+      value.b.freeze
+    end
 
     def self.exact_text(value)
       return value.to_s.freeze if value.is_a?(Integer)
@@ -58,7 +82,11 @@ module Railwork
           validate_d1_float(value)
           [2, [value].pack(Railwork::ABI::D1_CELL[:float_value][1])]
         when String
-          value.encoding == Encoding::ASCII_8BIT ? [4, value.b] : [3, value.encode(Encoding::UTF_8).b]
+          if value.encoding == Encoding::ASCII_8BIT
+            [4, value.b]
+          else
+            [3, Railwork::D1.text(value).b]
+          end
         else
           raise Railwork::D1::PrecisionError, "pass exact decimal text to preserve scale" if defined?(BigDecimal) && value.is_a?(BigDecimal)
           raise TypeError, "unsupported D1 bind type: #{value.class}"
