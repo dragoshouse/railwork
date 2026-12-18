@@ -66,9 +66,9 @@ async function postJson(mf, path, body = {}, headers = {}) {
   return { status: res.status, text, json };
 }
 
-async function verifyEmittedD1Examples() {
-  const readingDir = resolve(repoRoot, "dist/d1-reading");
-  const stockDir = resolve(repoRoot, "dist/d1-stock");
+async function verifyEmittedD1Examples(distRoot) {
+  const readingDir = resolve(distRoot, "d1-reading");
+  const stockDir = resolve(distRoot, "d1-stock");
 
   // Use the exact same local D1 ID on two separate Miniflare instances with isolated storage
   // to verify runtime isolation with identical local IDs and distinct data.
@@ -413,8 +413,8 @@ async function verifyTwoWorkerIdempotency(apiDir) {
 }
 
 async function main() {
-  const apiDir = resolve(repoRoot, "dist/rails-api-full");
-  await verifyEmittedD1Examples();
+  const apiDir = resolve(process.argv[2] ?? join(repoRoot, "dist/rails-api-full"));
+  await verifyEmittedD1Examples(resolve(process.argv[3] ?? join(repoRoot, "dist")));
   await verifyDeclaredBindingStartupFailures(apiDir);
   await verifyTextBinaryOutcomesBatchAndRedaction(apiDir);
   await verifyMultiWorkerKvAndOutage(apiDir);
