@@ -13,7 +13,7 @@ concurrency:
 jobs:
   verify:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -24,20 +24,29 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: '22.23.1'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
       - name: Install Rust with the WASI target
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-wasip1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup override set 1.98.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install locked JavaScript dependencies
         run: |
           npm install --global pnpm@9.9.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check generated ABI
-        run: cargo run --locked -p xtask -- codegen --check
+        run: |
+          cargo run --locked -p xtask -- codegen --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rust workspace tests
-        run: cargo test --locked --workspace
+        run: |
+          cargo test --locked --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check and build the host
         run: |
           pnpm -r run typecheck
@@ -45,9 +54,45 @@ jobs:
           pnpm --filter @railwork/host-wintercg run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test packages/host-wintercg/test/*.test.mjs
-      - name: Build and verify in workerd
-        run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --build-hygiene
-      - name: Verify the experimental read lane in workerd
-        run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --http-vms 2
-      - name: Audit the example and its built artifact
-        run: cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Ruby syntax and unit tests
+        run: |
+          $files = Get-ChildItem -Path gems -Recurse -Filter *.rb
+          foreach ($f in $files) {
+            ruby -c $f.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          foreach ($t in Get-ChildItem -Path gems/railwork/test,gems/railwork-d1/test -Filter *_test.rb) {
+            ruby $t.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build example Worker bundles
+        run: |
+          cargo build --locked -p railwork-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($app in @('d1-reading', 'd1-stock')) {
+            .\target\debug\railwork.exe doctor --app "examples/$app" --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            .\target\debug\railwork.exe build --app "examples/$app" --target cloudflare --out "dist/$app"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            .\target\debug\railwork.exe doctor --app "examples/$app" --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          .\target\debug\railwork.exe build --app "examples/http-compat" --target cloudflare --out "dist/http-compat"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and verify rails-api-full in workerd
+        run: |
+          node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --build-hygiene
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --http-vms 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify http-compat and enterprise serverless suite in workerd
+        run: |
+          node examples/http-compat/verify.mjs dist/http-compat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node examples/rails-api-full/verify-enterprise.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Audit rails-api-full artifact
+        run: |
+          cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

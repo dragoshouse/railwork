@@ -10,7 +10,11 @@ Cloudflare fetch / queue
     -> railwork core gem + only locked adapter gems
 ```
 
-`protocol/abi.toml` is canonical for field widths and scalar representations. `xtask codegen --check` verifies the committed Rust, Ruby and TypeScript layout metadata. V0.2 preserves wire compatibility with v0.1. Queue payloads are JSON in the remainder of a dedicated buffer, never an HTTP request.
+`protocol/abi.toml` is canonical for field widths and scalar representations. `xtask codegen --check` verifies the committed Rust, Ruby and TypeScript layout metadata. V0.4 extends D1 with modes `8..11` (structured error frame `ok = 2` and mode `11` ordered batch rowsets) while preserving v0.1/v0.2/v0.3.1 wire compatibility for legacy modes `1..6`. Queue payloads are JSON in the remainder of a dedicated buffer, never an HTTP request.
+
+Error frames across D1, KV, Queue, boot errors, malformed frames, and unhandled Rack 500s emit static allowlisted codes and bounded safe messages. No provider error prose, SQL text, bound parameters, or credentials cross the error boundary.
+
+Storage and delivery bindings (`D1`, `KV`, `Queue`) are explicit and fail closed: no implicit in-memory KV or Queue fallback exists in the host or Wasm core. Non-KV and non-D1 apps boot cleanly without declaring unused bindings.
 
 The OS-facing VFS applies the same exclusion policy as staging. Only Worker string bindings are written into Ruby ENV. Plain config.ru starts after hydration. Wizer can preload a secret-independent app, but not configuration that needs the runtime environment or network.
 

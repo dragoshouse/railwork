@@ -2,7 +2,7 @@
 
 **Run Ruby APIs on V8 isolates.** Railwork targets Rails 8 and Rack on CRuby 3.3 compiled to `wasm32-wasip1`. Write your application in Ruby; you don't need to write Rust.
 
-**Status: v0.3.1 technical preview.** Cloudflare Workers with D1 or PostgreSQL is the primary supported production target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path. The [optional Cloudflare read lane](docs/benchmarks/http-vm-contention.md) is experimental and off by default.
+**Status: v0.4.0 release candidate (local, unpublished).** Cloudflare Workers with D1 or PostgreSQL is the primary supported target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path. The [optional Cloudflare read lane](docs/benchmarks/http-vm-contention.md) is experimental and off by default. See [v0.4.0 release notes](docs/release-v0.4.0.md) for ADRs, breaking changes, and upgrade/rollback checklists.
 
 ## Prerequisites and installation
 
@@ -384,7 +384,7 @@ end
 AuditJob.perform_later(1)
 ```
 
-The generated Worker maps `RAILWORK_QUEUE` to the `default` queue. Cloudflare calls its dedicated `queue(batch, env, ctx)` handler, which acknowledges each successful message and retries each failure. There is no public queue HTTP route. Make jobs idempotent. To configure multiple named queues or Cron Triggers, see [Background execution](docs/background.md). Missing producers fail explicitly. Delayed Active Job enqueue is not supported; it raises rather than publishing immediately.
+The generated Worker maps `RAILWORK_QUEUE` to the `default` queue and validates any explicitly declared `RAILWORK_KV_BINDING`, `RAILWORK_D1_BINDINGS`, or `RAILWORK_QUEUES` at startup. There is **no** implicit in-memory KV or Queue fallback: calling `Railwork::KV` or `Rails.cache` without a configured KV binding raises `Railwork::KV::ConfigurationError`, and remote KV outages raise `Railwork::KV::ProviderError` without turning into misses or leaking provider text. Non-KV and non-D1 apps start cleanly when those bindings are omitted. Cloudflare calls the dedicated `queue(batch, env, ctx)` handler, which acknowledges each successful message and retries each failure. There is no public queue HTTP route. Make jobs idempotent. To configure multiple named queues or Cron Triggers, see [Background execution](docs/background.md). Delayed Active Job enqueue is not supported; it raises rather than publishing immediately.
 
 ## Compatibility and runtime guardrails
 
@@ -405,15 +405,18 @@ app + locked adapters -> Rust / CRuby wasm32-wasip1 -> in-binary Asyncify
   -> Wizer snapshot -> WinterCG JSPI host -> Worker fetch and queue
 ```
 
-The [v0.2 workerd log](examples/rails-api-full/verify-v0.2-workerd.log) records these measurements for the preloaded verification fixture, not the quickstart app. The fixture uses local D1 with Miniflare and simulated PostgreSQL, MongoDB, and Firebase upstreams.
+The [v0.4.0 release notes](docs/release-v0.4.0.md) record controlled alternating (`B, C, C, B, B, C`) local `workerd` measurements for the `rails-api-full` verification fixture (`hardening/enterprise-serverless` vs base `35bf4e2`), using local D1 with Miniflare and simulated PostgreSQL, MongoDB, and Firebase upstreams.
 
-| Check | Verified result |
+| Check | Verified result (v0.4.0 RC, 1 VM) |
 | --- | ---: |
-| Pruned Wasm | 11.00 MiB |
-| Cold start, median of three fresh workerd isolates | 12 ms (samples: 11 / 12 / 12 ms); a separate local CI rehearsal recorded a 10 ms median |
-| Estimated isolate memory | 19.99 MB vs. the [128 MB Workers limit](https://developers.cloudflare.com/workers/platform/limits/#memory) |
-| Rust workspace tests | 37/37 |
+| Pruned Wasm (`rails-api-full`) | 11.15 MiB (`11,692,573 bytes`, budget `< 25 MiB`) |
+| Cold start, pooled median across 3×3 fresh isolates | 14.0 ms (baseline `35bf4e2`: 14.0 ms; budget `< 25 ms`) |
+| Estimated isolate memory | 20.40 MB (2 VMs: 35.46 MB) vs. the [128 MB Workers limit](https://developers.cloudflare.com/workers/platform/limits/#memory) |
+| Rust workspace tests | 41/41 |
+| WinterCG JS host tests | 37/37 |
+| Ruby unit & ABI tests | All passing (D1 text/binary, outcomes, ABI v0.1–v0.4, source encoding, KV store) |
+| Enterprise `workerd` E2E (`verify-enterprise.mjs`) | 10/10 groups passing (incl. 2-Worker 12× concurrent idempotency + 409 conflict) |
 
 The memory estimate combines Wasm linear memory with a JS heap probe; it is not the workerd process working set or a production guarantee.
 
-For deeper guidance, start with [quickstart](docs/quickstart.md), [architecture](docs/architecture.md), [D1](docs/d1.md), [PostgreSQL](docs/postgres.md), [MongoDB](docs/mongodb.md), [Firebase](docs/firebase.md), or [Svelte and Inertia](docs/svelte-inertia.md). [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt) provide the contributor constraints and a compact reading map for AI coding agents.
+For deeper guidance, start with [quickstart](docs/quickstart.md), [architecture](docs/architecture.md), [D1](docs/d1.md), [background](docs/background.md), [observability](docs/observability.md), [upgrading](docs/upgrading.md), [release v0.4.0](docs/release-v0.4.0.md), [PostgreSQL](docs/postgres.md), [MongoDB](docs/mongodb.md), [Firebase](docs/firebase.md), or [Svelte and Inertia](docs/svelte-inertia.md). [AGENTS.md](AGENTS.md) and [llms.txt](llms.txt) provide the contributor constraints and a compact reading map for AI coding agents.
