@@ -14,6 +14,18 @@ module RailsApiFull
         HealthController.d1_client(env)
       when ["POST", "/__verify/d1"]
         HealthController.d1(env)
+      when ["POST", "/__verify/enterprise/text-binary"]
+        EnterpriseController.text_binary(env)
+      when ["POST", "/__verify/enterprise/outcomes"]
+        EnterpriseController.outcomes(env)
+      when ["POST", "/__verify/enterprise/batch"]
+        EnterpriseController.batch(env)
+      when ["POST", "/__verify/enterprise/kv"]
+        EnterpriseController.kv(env)
+      when ["POST", "/__verify/enterprise/idempotency"]
+        EnterpriseController.idempotency(env)
+      when ["POST", "/__verify/enterprise/uncaught"]
+        return EnterpriseController.uncaught(env)
       when ["GET", "/articles"]
         ArticlesController.index(env)
       when ["POST", "/articles"]
@@ -38,6 +50,8 @@ module RailsApiFull
         dispatch_param_routes(method, path, env)
       end
     rescue StandardError => e
+      raise if env["PATH_INFO"] == "/__verify/enterprise/uncaught"
+
       body = JSON.generate({ "error" => e.class.name, "message" => e.message })
       [500, { "content-type" => "application/json" }, [body]]
     end

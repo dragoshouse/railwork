@@ -188,13 +188,15 @@ export function createKvBridge(
       return KV_PUT_INVALID;
     }
     const start = now();
-    const isDelete = ttl === DELETE_TTL;
+    // Wasm i32 parameters cross into JS as signed 32-bit ints; u32::MAX arrives as -1.
+    const ttlU32 = ttl >>> 0;
+    const isDelete = ttlU32 === DELETE_TTL;
     if (remote) {
       try {
         if (isDelete) {
           await remote.delete(key);
         } else {
-          await remote.put(key, value, ttl >= 60 ? { expirationTtl: ttl } : undefined);
+          await remote.put(key, value, ttlU32 >= 60 ? { expirationTtl: ttlU32 } : undefined);
         }
         emit?.({ kind: "kv", outcome: "ok", durationMs: now() - start });
         return KV_PUT_OK;
@@ -222,7 +224,7 @@ export function createKvBridge(
           return KV_PUT_INVALID;
         }
       }
-      localStore.set(key, { v: value.slice(), exp: ttl > 0 ? ts + ttl * 1000 : 0 });
+      localStore.set(key, { v: value.slice(), exp: ttlU32 > 0 ? ts + ttlU32 * 1000 : 0 });
       emit?.({ kind: "kv", outcome: "ok", durationMs: now() - start });
       return KV_PUT_OK;
     }

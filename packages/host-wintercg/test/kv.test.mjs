@@ -111,6 +111,11 @@ test("remote KV distinguishes miss, hit, and empty value; provider failures sani
   assert.equal(await bridge.get(new Uint8Array([0xff])), KV_GET_INVALID);
   assert.equal(await bridge.put(new Uint8Array(513).fill(97), enc.encode("x"), 0), KV_PUT_INVALID);
 
+  // Wasm passes u32::MAX as signed i32 (-1); verify delete works for both -1 and 0xffffffff.
+  assert.equal(await bridge.put(enc.encode("greeting"), enc.encode("temp"), 60), KV_PUT_OK);
+  assert.equal(await bridge.put(enc.encode("greeting"), new Uint8Array(0), -1), KV_PUT_OK);
+  assert.equal(await bridge.get(enc.encode("greeting")), KV_GET_MISS);
+
   // Provider outage returns sanitized provider error and never writes to memory.
   const canary = "KV_PROVIDER_CANARY_SECRET_77";
   const broken = {

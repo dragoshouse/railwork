@@ -28,6 +28,7 @@ root = File.exist?("/app/config.ru") || (defined?(Railwork::VFS) && Railwork::VF
   app/models/note.rb
   app/jobs/article_index_job.rb
   app/controllers/health_controller.rb
+  app/controllers/enterprise_controller.rb
   app/controllers/articles_controller.rb
   app/controllers/notes_controller.rb
   app/controllers/firebase_controller.rb
