@@ -8,7 +8,7 @@ Provider fault shapes are synthetic, not claims about production D1.
 
 Baseline Wasm SHA-256: D1AAEB5A91494C4EF46945E1B3A2B91DDF4A27D922F1F6975A8A1341C9123265.
 Every case calls the mutation batch once. Effects are independent D1 counts
-of receipts, orders, and stock decrements.
+of business effects, outbox entries, and receipts.
 
 | Synthetic response | Old HTTP status/result | Old D1 effects |
 | --- | --- | --- |
