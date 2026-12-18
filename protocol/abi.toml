@@ -45,10 +45,29 @@ last_row_id = "i64"
 columns = "array:u16:D1Column"
 rows = "array:u32:D1Cell"
 
-# Modes 1–3 preserve the legacy frame. Modes 4–6 request the same operation
-# with a length-prefixed JSON array of per-statement metadata on success.
+# Modes 1–3 preserve the v0.1/v0.2 legacy frame (ok=0 error, ok=1 success).
+# Modes 4–6 preserve v0.3.1 metadata mode (ok=0 prefixed error, ok=1 + JSON metadata).
+# Modes 8–11 are v0.4 structured modes:
+#   8 = query + metadata, 9 = execute + metadata,
+#   10 = batch metadata-only, 11 = batch with ordered D1BatchRowsets + metadata.
+#   On failure, modes 8–11 return ok=2 with D1StructuredErrorFrame.
+# Older v0.3.1 hosts reject modes 8–11 before dispatch with zero provider calls.
 [D1ResultMetadata]
 statements = "text:u32"
+
+[D1StructuredErrorFrame]
+ok = "u8"
+phase = "u8"
+cause = "u8"
+code = "text:u8"
+message = "text:u16"
+
+[D1StatementRowset]
+columns = "array:u16:D1Column"
+rows = "array:u32:D1Cell"
+
+[D1BatchRowsets]
+rowsets = "array:u16:D1StatementRowset"
 
 [D1Column]
 name = "text:u16"
