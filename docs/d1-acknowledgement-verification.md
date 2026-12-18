@@ -42,3 +42,35 @@ The separately named acceptance-kit files were not available in the workspace
 or Library. This branch adds independent fixtures, not the originally named files.
 Full candidate acceptance requires fresh build, both runtime modes, the paired
 cold trials, and matched enterprise/HTTP compatibility checks; those gates remain pending.
+
+## Interim corrected artifact: emitted Worker + workerd
+
+Wasm SHA-256 C5CCA7049B19B67575A59D7B570188A0D2DA034FBA7939E54EC821A4FEB43FD1.
+It includes the inert probe file in the VFS; the final build keeps it outside.
+The following results are evidence for this artifact, not final build acceptance.
+
+| Synthetic response | Corrected HTTP status/result | Corrected D1 effects |
+| --- | --- | --- |
+| Valid positive batch | 200 applied, not replayed | 1 / 1 / 1 |
+| Missing success, no change | 500 write_not_confirmed, outcome_unknown/protocol | 0 / 0 / 0 |
+| String "false", no change | 500 write_not_confirmed, outcome_unknown/protocol | 0 / 0 / 0 |
+| Missing middle acknowledgment, no change | 500 write_not_confirmed, outcome_unknown/protocol | 0 / 0 / 0 |
+| Missing success after real commit | 200 applied from receipt, replayed | 1 / 1 / 1 |
+| Wrong cardinality after real commit | 200 applied from receipt, replayed | 1 / 1 / 1 |
+| Throw after real commit | 200 applied from receipt, replayed | 1 / 1 / 1 |
+| Explicit complete rollback | 500 write_not_confirmed, confirmed_rollback/provider | 0 / 0 / 0 |
+
+8/8 cases, exactly one mutating batch in every case. The explicit rollback
+marker belongs to the synthetic adapter contract; the Cloudflare D1Result
+documentation does not advertise it.
+
+Full emitted E2E suite passed in one and two VM modes, including 12/12 named
+D1 requests and 10/10 consecutive JSPI payloads, secret hygiene and ENV,
+queue retry/ack and public route exclusion, and adapter smoke. Wasm was 11.15 MiB.
+One VM: cold samples 22/20/23 ms (median 22), estimated memory 20.41 MB.
+Two VMs: cold samples 22/19/13 ms (median 19), estimated memory 35.47 MB.
+The 25 ms median ceiling passed in these intermediate runs; they missed the
+aspirational 15 ms target and are not the matched 3-trial comparison.
+
+The current committed host passes 40/40 including the pinned historical host
+and the rejection of an explicitly undefined requested rowset.
