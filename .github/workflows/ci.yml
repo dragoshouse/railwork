@@ -47,5 +47,7 @@ jobs:
           node --test packages/host-wintercg/test/*.test.mjs
       - name: Build and verify in workerd
         run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --build-hygiene
+      - name: Verify the experimental read lane in workerd
+        run: node examples/rails-api-full/verify.mjs --dist dist/rails-api-full --http-vms 2
       - name: Audit the example and its built artifact
         run: cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --json

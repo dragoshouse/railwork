@@ -1,6 +1,6 @@
 # Railwork contributor guide
 
-- Railwork v0.2 is alpha: CRuby 3.3.3 statically linked for wasm32-wasip1, one VM per WinterCG JSPI isolate.
+- Railwork is a technical alpha: CRuby 3.3.3 statically linked for wasm32-wasip1, one VM per WinterCG JSPI isolate by default. The optional Cloudflare read lane is experimental.
 - Cloudflare Workers with D1/PostgreSQL is the primary target. Vercel, Netlify and Amplify emitters are experimental; MongoDB and Firebase adapters are experimental.
 - Keep the isolate promise mutex and Rust dispatch guard. Never dispatch queue jobs over public HTTP. Ack only successful jobs.
 - Do not put credentials in builds, test logs or fixtures. Use runtime Worker string bindings, not Wasm/D1/KV/Queue binding objects, for Ruby ENV.

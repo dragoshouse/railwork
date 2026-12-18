@@ -2,7 +2,7 @@
 
 **Run Ruby APIs on V8 isolates.** Railwork targets Rails 8 and Rack on CRuby 3.3 compiled to `wasm32-wasip1`. Write your application in Ruby; you don't need to write Rust.
 
-**Status: v0.3.0-alpha.1 technical prerelease.** Cloudflare Workers with D1 or PostgreSQL is the primary supported production target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path.
+**Status: v0.3.1 technical preview.** Cloudflare Workers with D1 or PostgreSQL is the primary supported production target. Vercel, Netlify, and AWS Amplify emitters are experimental, as are the MongoDB and Firebase adapters. A standard Rails app may need changes to its dependencies and boot path. The [optional Cloudflare read lane](docs/benchmarks/http-vm-contention.md) is experimental and off by default.
 
 ## Prerequisites and installation
 
@@ -218,7 +218,7 @@ railwork doctor --json --wasm dist/railwork.wasm
 (cd dist && wrangler deploy --dry-run)
 ```
 
-Check compressed upload size against your [Workers plan's limits](https://developers.cloudflare.com/workers/platform/limits/). Local Wasm size and the platform upload limit are different measurements; an alpha build may require a paid Workers plan.
+Compare Wrangler’s uncompressed `Total Upload` with the [64 MiB Worker bundle limit](https://developers.cloudflare.com/workers/platform/limits/#worker-size), which applies to both Free and Paid. The gzip number is informational. This limit is separate from Railwork’s 25 MiB Wasm budget. A dry run checks packaging, not deployment or Rails boot.
 
 ### 6. Create the remote database and deploy
 
