@@ -29,7 +29,7 @@ begin
   adapter.send(:decode_frame, frame)
   raise "unsafe post-execution last_row_id was silently accepted"
 rescue Railwork::D1::ResultUnavailable => e
-  raise "expected result_unavailable phase" unless e.result_unavailable? && e.write_committed? && !e.safe_to_retry?
+  raise "expected result_unavailable phase" unless e.result_unavailable? && e.execution_confirmed? && !e.safe_to_retry?
   raise "expected precision cause" unless e.cause_category == :precision
 end
 puts "D1 numeric precision guards passed"

@@ -127,9 +127,50 @@ export function finiteD1Number(value: number): number {
   return value;
 }
 
-export type D1Result = { results?: Array<Record<string, unknown>>; success?: boolean; rolledBack?: boolean; meta?: Record<string, unknown> };
+export type D1Result = { results?: Array<Record<string, unknown>> | null; success: boolean; rolledBack?: boolean; meta?: Record<string, unknown> };
 export type D1Prepared = { bind: (...params: unknown[]) => D1Prepared; all: () => Promise<D1Result>; run: () => Promise<D1Result> };
 export type D1Binding = { prepare: (sql: string) => D1Prepared; batch?: (stmts: D1Prepared[]) => Promise<D1Result[]> };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Shape checks precede execution confirmation; encoding checks follow it. */
+function validRowset(value: unknown): value is Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.hasOwn(value, i) || !isRecord(value[i])) return false;
+  }
+  return true;
+}
+
+function classifyAcknowledgements(results: unknown, expected: number, op: number, batchRowsets: boolean) {
+  if (!Array.isArray(results) || results.length !== expected || expected === 0) return "protocol";
+  let positive = 0;
+  let rolledBack = 0;
+  for (let i = 0; i < expected; i++) {
+    // Array.every and Array.some ignore sparse slots.
+    if (!Object.hasOwn(results, i)) return "protocol";
+    const result: unknown = results[i];
+    if (!isRecord(result) || !Object.hasOwn(result, "success") || typeof result.success !== "boolean") return "protocol";
+    if (result.rolledBack !== undefined && typeof result.rolledBack !== "boolean") return "protocol";
+    if (!result.success) {
+      if (result.rolledBack === true) rolledBack++;
+      continue;
+    }
+    if (result.rolledBack === true) return "protocol";
+    const rows = result.results;
+    if (op === 1 || rows != null) {
+      if (!validRowset(rows)) return "protocol";
+    } else if (batchRowsets && !Object.hasOwn(result, "results")) {
+      // A requested batch slot must identify its rowset or explicitly mark it not applicable.
+      return "protocol";
+    }
+    positive++;
+  }
+  if (positive === expected) return "acknowledged";
+  if (positive !== 0 || (rolledBack !== 0 && rolledBack !== expected)) return "protocol";
+  return rolledBack === expected ? "rollback" : "provider";
+}
 
 export type DecodedD1Request = {
   binding: string;
@@ -206,17 +247,12 @@ export async function runExecuteD1(
     // Once invoked, never retry and never assume rollback without an explicit structured signal.
     phase = D1Phase.OUTCOME_UNKNOWN;
     const results = op === 3 ? await db.batch!(prepared) : [await prepared[0][op === 2 ? "run" : "all"]()];
-    if (!Array.isArray(results) || results.length !== stmts.length) {
-      emitD1Error(emit, start, D1Phase.OUTCOME_UNKNOWN, D1Cause.PROTOCOL);
-      return d1ErrorResponse(structured, D1Phase.OUTCOME_UNKNOWN, D1Cause.PROTOCOL);
-    }
-    if (results.some((r) => !r || r.success === false)) {
-      if (results.every((r) => r && r.rolledBack === true)) {
-        emitD1Error(emit, start, D1Phase.CONFIRMED_ROLLBACK, D1Cause.PROVIDER);
-        return d1ErrorResponse(structured, D1Phase.CONFIRMED_ROLLBACK, D1Cause.PROVIDER);
-      }
-      emitD1Error(emit, start, D1Phase.OUTCOME_UNKNOWN, D1Cause.PROVIDER);
-      return d1ErrorResponse(structured, D1Phase.OUTCOME_UNKNOWN, D1Cause.PROVIDER);
+    const acknowledgement = classifyAcknowledgements(results, stmts.length, op, includeBatchRowsets);
+    if (acknowledgement !== "acknowledged") {
+      const failurePhase = acknowledgement === "rollback" ? D1Phase.CONFIRMED_ROLLBACK : D1Phase.OUTCOME_UNKNOWN;
+      const cause = acknowledgement === "protocol" ? D1Cause.PROTOCOL : D1Cause.PROVIDER;
+      emitD1Error(emit, start, failurePhase, cause);
+      return d1ErrorResponse(structured, failurePhase, cause);
     }
 
     phase = D1Phase.RESULT_UNAVAILABLE;

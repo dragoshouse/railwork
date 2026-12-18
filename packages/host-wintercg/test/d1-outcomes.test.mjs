@@ -1,5 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 import { executeD1, decodeD1Request, encodeD1Response, D1Phase, D1Cause } from "../dist/abi.js";
 
 function encodeReq(binding, mode, stmts) {
@@ -224,17 +230,45 @@ test("v0.1/v0.2/v0.3.1 legacy clients still work against v0.4 host with sanitize
   }
 });
 
-test("v0.4 request modes 8..11 are rejected before dispatch by v0.3.1 mode check", () => {
-  const v031ValidModes = new Set([1, 2, 3, 4, 5, 6]);
-  for (const mode of [8, 9, 10, 11]) {
-    const frame = encodeReq("DB", mode, [{ sql: "SELECT 1" }]);
-    const decoded = decodeD1Request(frame);
-    assert.equal(decoded.mode, mode);
-    assert.equal(v031ValidModes.has(decoded.mode), false);
+test("the actual v0.3.1 host rejects new modes without dispatch and legacy wire bytes match", async () => {
+  const revision = "35bf4e26196b4b42ceb7b37cf3e99a79a5065b31";
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const fixture = mkdtempSync(join(tmpdir(), "railwork-host-031-"));
+  try {
+    writeFileSync(join(fixture, "package.json"), '{"type":"module"}');
+    for (const name of ["abi", "abi_generated"]) {
+      const source = execFileSync("git", ["show", revision + ":packages/host-wintercg/src/" + name + ".ts"], {
+        cwd: root, encoding: "utf8", windowsHide: true,
+      });
+      const result = ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+      });
+      writeFileSync(join(fixture, name + ".js"), result.outputText);
+    }
+    const previous = await import(pathToFileURL(join(fixture, "abi.js")).href);
+    let calls = 0;
+    const ack = { success: true, results: [], meta: { changes: 0 } };
+    const reply = async () => { calls++; return ack; };
+    const db = {
+      prepare: () => ({ bind: () => ({ all: reply, run: reply }) }),
+      batch: async (stmts) => { calls++; return stmts.map(() => ack); },
+    };
+    for (const mode of [8, 9, 10, 11]) {
+      const frame = encodeReq("DB", mode, [{ sql: "SELECT 1" }]);
+      assert.equal(decodeD1Request(frame).mode, mode);
+      assert.throws(() => previous.decodeD1Request(frame), /mode/);
+      assert.equal((await previous.executeD1(frame, { DB: db }))[0], 0);
+    }
+    assert.equal(calls, 0);
+    for (const mode of [1, 2, 3, 4, 5, 6]) {
+      const frame = encodeReq("DB", mode, [{ sql: "SELECT 1" }]);
+      assert.deepEqual(await executeD1(frame, { DB: db }), await previous.executeD1(frame, { DB: db }));
+    }
+    assert.equal(calls, 12);
+    assert.equal(encodeD1Response([], 0, 0, [{ changes: 0, last_row_id: null, rows_read: 0, rows_written: null, duration_ms: null }], [[]])[0], 1);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
   }
-  // Golden v0.4 response sanity
-  const emptyBatch = encodeD1Response([], 0, 0, [{ changes: 0, last_row_id: null, rows_read: 0, rows_written: null, duration_ms: null }], [[]]);
-  assert.equal(emptyBatch[0], 1);
 });
 
 test("D1 rejects missing, malformed and contradictory acknowledgements without retrying", async () => {

@@ -54,7 +54,8 @@ class D1OutcomesAndBatchTest < Minitest::Test
     assert_equal :precision, err.cause_category
     assert err.before_dispatch?
     assert err.safe_to_retry?
-    refute err.write_committed?
+    refute err.execution_confirmed?
+    assert_nil err.write_committed?
     assert_equal 0, @calls
   end
 
@@ -66,7 +67,8 @@ class D1OutcomesAndBatchTest < Minitest::Test
     assert_equal :constraint, err.cause_category
     assert err.confirmed_rollback?
     assert err.safe_to_retry?
-    refute err.write_committed?
+    refute err.execution_confirmed?
+    assert_nil err.write_committed?
     refute_includes err.message, canary
     refute_includes err.inspect, canary
     assert_equal 1, @calls
@@ -80,7 +82,8 @@ class D1OutcomesAndBatchTest < Minitest::Test
     assert_equal :provider, err.cause_category
     assert err.outcome_unknown?
     refute err.safe_to_retry?
-    refute err.write_committed?
+    refute err.execution_confirmed?
+    assert_nil err.write_committed?
     refute_includes err.message, canary
     assert_equal 1, @calls
   end
@@ -93,7 +96,8 @@ class D1OutcomesAndBatchTest < Minitest::Test
     assert_equal :result_unavailable, err.phase
     assert_equal :precision, err.cause_category
     assert err.result_unavailable?
-    assert err.write_committed?
+    assert err.execution_confirmed?
+    assert_nil err.write_committed?
     refute err.safe_to_retry?
     refute_includes err.message, "LEAKED_DETAIL"
     assert_equal 1, @calls
@@ -101,7 +105,8 @@ class D1OutcomesAndBatchTest < Minitest::Test
     @next_response = pack_structured_error(4, 5, "d1.result_unavailable.result_limit", "LEAKED_SIZE")
     err2 = assert_raises(Railwork::D1::ResultUnavailable) { @client.query("SELECT * FROM big") }
     assert_equal :result_limit, err2.cause_category
-    assert err2.write_committed?
+    assert err2.execution_confirmed?
+    assert_nil err2.write_committed?
     refute_includes err2.message, "LEAKED_SIZE"
   end
 

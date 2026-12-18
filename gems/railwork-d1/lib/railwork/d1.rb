@@ -38,7 +38,12 @@ module Railwork
       def confirmed_rollback? = @phase == :confirmed_rollback
       def outcome_unknown? = @phase == :outcome_unknown
       def result_unavailable? = @phase == :result_unavailable
-      def write_committed? = @phase == :result_unavailable
+      # A provider acknowledgement proves execution, not a particular durable write.
+      def execution_confirmed? = result_unavailable?
+
+      # Deprecated: returns nil (not established), even for acknowledged execution.
+      # Use execution_confirmed? for the execution phase and reconcile your own receipt for writes.
+      def write_committed? = nil
       def safe_to_retry? = @phase == :before_dispatch || @phase == :confirmed_rollback
 
       def inspect
