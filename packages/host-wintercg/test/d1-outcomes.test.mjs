@@ -236,3 +236,55 @@ test("v0.4 request modes 8..11 are rejected before dispatch by v0.3.1 mode check
   const emptyBatch = encodeD1Response([], 0, 0, [{ changes: 0, last_row_id: null, rows_read: 0, rows_written: null, duration_ms: null }], [[]]);
   assert.equal(emptyBatch[0], 1);
 });
+
+test("D1 rejects missing, malformed and contradictory acknowledgements without retrying", async () => {
+  const valid = { success: true, results: [] };
+  const cases = [
+    [8, { results: [] }],
+    [8, { success: "false", results: [] }],
+    [8, { success: true }],
+    [8, { success: true, results: null }],
+    [8, { success: true, results: {} }],
+    [8, { success: true, results: [, { id: 1 }] }],
+    [9, { success: true, rolledBack: true }],
+    [9, { success: true, results: [null] }],
+    [10, [valid, {} , valid]],
+    [10, [valid, , valid]],
+    [10, [valid]],
+    [10, [valid, { success: false }, valid]],
+    [11, [valid, { success: true, results: "not rows" }, valid]],
+  ];
+  for (const [mode, reply] of cases) {
+    let calls = 0;
+    const provider = async () => { calls++; return reply; };
+    const db = {
+      prepare: () => ({ bind: () => ({ all: provider, run: provider }) }),
+      batch: provider,
+    };
+    const stmts = Array.from({ length: mode >= 10 ? 3 : 1 }, () => ({ sql: "SELECT 1" }));
+    const output = await executeD1(encodeReq("DB", mode, stmts), { DB: db });
+    assert.equal(calls, 1);
+    assert.equal(decodeStructuredErr(output).code, "d1.outcome_unknown.protocol", JSON.stringify(reply));
+  }
+});
+
+test("D1 preserves valid zero-row, optional metadata and structured rollback semantics", async () => {
+  const all = { success: true, results: [] };
+  const run = { success: true, results: null };
+  let calls = 0;
+  const provider = (reply) => async () => { calls++; return reply; };
+  const db = {
+    prepare: () => ({ bind: () => ({ all: provider(all), run: provider(run) }) }),
+    batch: provider([all, run]),
+  };
+  for (const mode of [1, 2, 3, 4, 5, 6, 8, 9, 10, 11]) {
+    const stmts = Array.from({ length: [3, 6, 10, 11].includes(mode) ? 2 : 1 }, () => ({ sql: "SELECT 1" }));
+    assert.equal((await executeD1(encodeReq("DB", mode, stmts), { DB: db }))[0], 1);
+  }
+  assert.equal(calls, 10);
+  const rejected = { success: false, rolledBack: true };
+  db.batch = provider([rejected, rejected]);
+  const output = await executeD1(encodeReq("DB", 11, [{ sql: "SELECT 1" }, { sql: "SELECT 2" }]), { DB: db });
+  assert.equal(decodeStructuredErr(output).code, "d1.confirmed_rollback.provider");
+  assert.equal(calls, 11);
+});
