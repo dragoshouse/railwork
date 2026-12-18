@@ -287,6 +287,7 @@ test("D1 rejects missing, malformed and contradictory acknowledgements without r
     [10, [valid]],
     [10, [valid, { success: false }, valid]],
     [11, [valid, { success: true, results: "not rows" }, valid]],
+    [11, [valid, { success: true, results: undefined }, valid]],
   ];
   for (const [mode, reply] of cases) {
     let calls = 0;

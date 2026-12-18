@@ -161,7 +161,7 @@ function classifyAcknowledgements(results: unknown, expected: number, op: number
     const rows = result.results;
     if (op === 1 || rows != null) {
       if (!validRowset(rows)) return "protocol";
-    } else if (batchRowsets && !Object.hasOwn(result, "results")) {
+    } else if (batchRowsets && (rows !== null || !Object.hasOwn(result, "results"))) {
       // A requested batch slot must identify its rowset or explicitly mark it not applicable.
       return "protocol";
     }
