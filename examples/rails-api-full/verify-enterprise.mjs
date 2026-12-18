@@ -205,7 +205,7 @@ async function verifyTextBinaryOutcomesBatchAndRedaction(apiDir) {
       class: "Railwork::D1::ResultUnavailable",
       phase: "result_unavailable",
       cause: "precision",
-      write_committed: true,
+      execution_confirmed: true,
       result_unavailable: true,
     });
     assert.equal(oc.json.after_post_count, 1);
@@ -258,7 +258,7 @@ async function verifyTextBinaryOutcomesBatchAndRedaction(apiDir) {
       class: "Railwork::D1::ResultUnavailable",
       phase: "result_unavailable",
       cause: "result_limit",
-      write_committed: true,
+      execution_confirmed: true,
     });
     assert.equal(over.json.count, 1);
     console.log("[enterprise] Workstream C (maxD1ResponseBytes post-commit overflow): PASS");

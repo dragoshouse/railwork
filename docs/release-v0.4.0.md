@@ -19,7 +19,7 @@
   - Zero hidden retries anywhere in JS or Ruby.
 
 ### ADR-C — Complete D1 batch rowsets and bounded serialization
-- **Decision:** Add mode `11` (`batch_results` / `batch(..., results: true)`) returning ordered `D1StatementRowset` entries plus per-statement metadata in ONE native `db.batch` call. Keep `batch(...)` metadata-only by default. Validate all statements and bindings before dispatch. Bound response serialization via `RAILWORK_MAX_D1_RESPONSE_BYTES` (default 8 MiB, max 32 MiB); exceeding it after execution succeeds raises `Railwork::D1::ResultUnavailable` with `cause_category: :result_limit` (`write_committed? == true`).
+- **Decision:** Add mode `11` (`batch_results` / `batch(..., results: true)`) returning ordered `D1StatementRowset` entries plus per-statement metadata in ONE native `db.batch` call. Keep `batch(...)` metadata-only by default. Validate all statements and bindings before dispatch. Bound response serialization via `RAILWORK_MAX_D1_RESPONSE_BYTES` (default 8 MiB, max 32 MiB); exceeding it after execution succeeds raises `Railwork::D1::ResultUnavailable` with `cause_category: :result_limit` (`execution_confirmed? == true`).
 - **Known platform caveat:** D1 returns no column names for empty resultsets, so `StatementResult#columns` is `[]` when zero rows are returned.
 
 ### ADR-D — Explicit storage and delivery configuration (no silent fallbacks)
@@ -39,7 +39,7 @@
 
 1. **Implicit in-memory KV removed:** Apps calling `Railwork::KV` or `Rails.cache` without configuring `RAILWORK_KV` or `RAILWORK_KV_BINDING` now raise `Railwork::KV::ConfigurationError` instead of silently storing ephemeral isolate-local data.
 2. **Ruby source encoding restored:** `.rb`/`.ru` string literals default to `UTF-8` and bind as SQL `TEXT` instead of `BLOB`. Apps that previously relied on accidental `BLOB` storage in D1 must audit and migrate existing rows (see [`docs/d1.md`](d1.md#detecting-and-migrating-mixed-text--blob-storage)).
-3. **Post-execution precision errors reclassified:** Unrepresentable numbers returned *after* execution succeeds now raise `Railwork::D1::ResultUnavailable` (`cause_category: :precision`, `write_committed? == true`) instead of `Railwork::D1::PrecisionError`. Pre-dispatch precision errors still raise `Railwork::D1::PrecisionError` (`before_dispatch? == true`).
+3. **Post-execution precision errors reclassified:** Unrepresentable numbers returned *after* execution succeeds now raise `Railwork::D1::ResultUnavailable` (`cause_category: :precision`, `execution_confirmed? == true`) instead of `Railwork::D1::PrecisionError`. Pre-dispatch precision errors still raise `Railwork::D1::PrecisionError` (`before_dispatch? == true`).
 4. **Sanitized errors:** Uncaught Rack 500s, boot errors, malformed frames, D1 errors, and KV errors no longer include vendor prose, SQL text, bound parameters, or stack traces.
 5. **Startup binding checks:** Setting `RAILWORK_KV_BINDING` or `RAILWORK_D1_BINDINGS` causes Worker startup to fail immediately if any declared binding is missing or malformed.
 
@@ -119,3 +119,5 @@ All cold start medians pass `< 25 ms`; all isolate memory estimates pass `< 128 
 - Real Hyperdrive / PostgreSQL TLS connection pooling.
 - Real Cloudflare Queues retry / DLQ redrive behavior.
 - Independent third-party security and architecture review (this release candidate underwent self-audit only).
+
+Provider acknowledgements must now be complete and positive before result conversion. Malformed or missing replies after dispatch raise `OutcomeUnknown`, with no implied rollback or mutation retry. The deprecated `write_committed?` returns `nil`; use `execution_confirmed?` for execution state and reconcile an application-owned receipt for evidence of a particular write.

@@ -65,7 +65,7 @@ module RailsApiFull
         reading.query("SELECT 9007199254740993")
         false
       rescue Railwork::D1::ResultUnavailable => e
-        e.result_unavailable? && e.write_committed? && e.cause_category == :precision
+        e.result_unavailable? && e.execution_confirmed? && e.cause_category == :precision
       end
       result = {
         "reading" => reading.query("SELECT title FROM reading WHERE id = ?", 1).rows,

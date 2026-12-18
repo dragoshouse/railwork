@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: '22.23.1'
@@ -66,6 +67,12 @@ jobs:
             ruby $t.FullName
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Native Active Record D1 outcomes (8.0.5.1)
+        run: |
+          gem install activerecord --version 8.0.5.1 --no-document
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby gems/railwork-d1/test/native-active-record-ack.rb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build example Worker bundles
         run: |
           cargo build --locked -p railwork-cli
@@ -91,6 +98,8 @@ jobs:
           node examples/http-compat/verify.mjs dist/http-compat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node examples/rails-api-full/verify-enterprise.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node examples/rails-api-full/verify-d1-acknowledgements.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Audit rails-api-full artifact
         run: |

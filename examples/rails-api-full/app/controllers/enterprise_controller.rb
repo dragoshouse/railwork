@@ -110,7 +110,7 @@ module RailsApiFull
           "class" => e.class.name,
           "phase" => e.phase.to_s,
           "cause" => e.cause_category.to_s,
-          "write_committed" => e.write_committed?,
+          "execution_confirmed" => e.execution_confirmed?,
           "result_unavailable" => e.result_unavailable?,
         }
       end
@@ -151,7 +151,7 @@ module RailsApiFull
           db.query("INSERT INTO rw_big (body) VALUES (?) RETURNING body", big_text)
           nil
         rescue Railwork::D1::ResultUnavailable => e
-          { "class" => e.class.name, "phase" => e.phase.to_s, "cause" => e.cause_category.to_s, "write_committed" => e.write_committed? }
+          { "class" => e.class.name, "phase" => e.phase.to_s, "cause" => e.cause_category.to_s, "execution_confirmed" => e.execution_confirmed? }
         end
         count = db.query("SELECT COUNT(*) FROM rw_big").rows[0][0]
         return respond(200, { "err" => err, "count" => count })
@@ -259,13 +259,13 @@ module RailsApiFull
           db.prepare("INSERT INTO idem_receipts (idem_key, payload_hash, effect_id, response_json) SELECT ?, ?, id, ? FROM idem_effects WHERE idem_key = ?").bind(key, hash, response_json, key)
         )
         respond(200, response_obj.merge("replayed" => false))
-      rescue Railwork::D1::Error
+      rescue Railwork::D1::Error => error
         # Reconcile without blindly retrying the write.
         winner = db.query("SELECT payload_hash, response_json FROM idem_receipts WHERE idem_key = ?", key).rows.first
         if winner
           winner[0] == hash ? respond(200, JSON.parse(winner[1]).merge("replayed" => true)) : respond(409, { "error" => "idempotency_conflict" })
         else
-          respond(500, { "error" => "write_outcome_unknown" })
+          respond(500, { "error" => "write_not_confirmed", "phase" => error.phase.to_s, "code" => error.code })
         end
       end
     end
