@@ -7,3 +7,7 @@ This source release is a technical preview. Cloudflare Workers with D1 or Postgr
 - **Clearer deployment-size guidance.** The quickstart separates the 25 MiB Railwork Wasm budget from Cloudflare's 64 MiB uncompressed Worker bundle limit.
 
 Build the CLI, host and Wasm together from this version. No feature flag or configuration change is needed for the request copy optimization. To try the second VM in staging, follow the [read-lane guide](https://github.com/dragoshouse/railwork/blob/v0.3.1/docs/benchmarks/http-vm-contention.md). To return to one VM, remove both lane variables or set `RAILWORK_HTTP_VMS = "1"`.
+
+## Verification
+
+Local workerd on the same 10.95 MiB Wasm (11,485,912 bytes): one VM 14 ms median cold start and 20.14 MB estimated isolate memory; with the experimental lane 15 ms and 35.08 MB. The verifier passed with one and two VMs, including D1 and PostgreSQL, private queue dispatch, and runtime secret isolation. Rust (40 tests), host (28 tests), Ruby and TypeScript checks passed. Local fixture results are not production measurements.
