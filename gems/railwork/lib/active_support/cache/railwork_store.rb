@@ -3,6 +3,12 @@
 require "json"
 
 module Railwork
+  module KV
+    class Error < StandardError; end unless const_defined?(:Error, false)
+    class ConfigurationError < Error; end unless const_defined?(:ConfigurationError, false)
+    class ProviderError < Error; end unless const_defined?(:ProviderError, false)
+  end
+
   module KVStoreHelpers
     module_function
 
