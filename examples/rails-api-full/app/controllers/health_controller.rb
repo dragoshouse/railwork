@@ -58,14 +58,14 @@ module RailsApiFull
       precise = begin
         reading.query("SELECT ?", 9_007_199_254_740_993)
         false
-      rescue Railwork::D1::PrecisionError
-        true
+      rescue Railwork::D1::PrecisionError => e
+        e.before_dispatch? && e.cause_category == :precision
       end
       unsafe_result = begin
         reading.query("SELECT 9007199254740993")
         false
-      rescue Railwork::D1::PrecisionError
-        true
+      rescue Railwork::D1::ResultUnavailable => e
+        e.result_unavailable? && e.write_committed? && e.cause_category == :precision
       end
       result = {
         "reading" => reading.query("SELECT title FROM reading WHERE id = ?", 1).rows,

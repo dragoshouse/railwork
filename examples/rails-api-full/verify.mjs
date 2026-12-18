@@ -815,7 +815,7 @@ export default {
 
   writeFileSync(join(scratch, "harness.js"), harnessJs);
   writeFileSync(join(scratch, "host.mjs"), readFileSync(join(distDir, "host/index.js")));
-  for (const mod of ["abi.js", "abi_generated.js", "http.js", "background.js", "telemetry.js", "http-vms.js"]) {
+  for (const mod of ["abi.js", "abi_generated.js", "d1.js", "http.js", "background.js", "telemetry.js", "http-vms.js"]) {
     const path = join(distDir, "host", mod);
     if (existsSync(path)) cpSync(path, join(scratch, mod));
   }
@@ -845,7 +845,7 @@ export default {
       modules: true,
       modulesRoot: scratch,
       modulesRules: [
-        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/http.js", "**/background.js", "**/telemetry.js", "**/http-vms.js"] },
+        { type: "ESModule", include: ["**/*.mjs", "**/abi.js", "**/abi_generated.js", "**/d1.js", "**/http.js", "**/background.js", "**/telemetry.js", "**/http-vms.js"] },
         { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: false },
       ],
       d1Databases: { DB: "railwork-local", INVENTORY: "railwork-inventory" },

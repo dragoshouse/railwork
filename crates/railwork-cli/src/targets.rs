@@ -102,7 +102,7 @@ fn copy_host_and_wasm(
         if hsrc.exists() {
             fs::create_dir_all(host_dir).map_err(|e| e.to_string())?;
             fs::copy(hsrc, host_dir.join("index.js")).map_err(|e| e.to_string())?;
-            for name in ["abi.js", "abi_generated.js", "http.js", "background.js", "http-vms.js", "telemetry.js", "telemetry.d.ts", "jspi.d.ts"] {
+            for name in ["abi.js", "abi_generated.js", "d1.js", "http.js", "background.js", "http-vms.js", "telemetry.js", "telemetry.d.ts", "jspi.d.ts"] {
                 let module = hsrc.with_file_name(name);
                 if module.exists() {
                     fs::copy(module, host_dir.join(name)).map_err(|e| e.to_string())?;

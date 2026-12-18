@@ -26,7 +26,7 @@ module Railwork
           return [404, [["content-type", "text/plain; charset=utf-8"]], "Not found"]
         end
         if @app.nil?
-          msg = @boot_error ? "Railwork: boot error: #{@boot_error}" : "Railwork: no Rack app loaded"
+          msg = @boot_error ? "Railwork: application failed to boot" : "Railwork: no Rack app loaded"
           return [404, [["content-type", "text/plain; charset=utf-8"]], msg]
         end
 
