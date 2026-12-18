@@ -74,3 +74,62 @@ aspirational 15 ms target and are not the matched 3-trial comparison.
 
 The current committed host passes 40/40 including the pinned historical host
 and the rejection of an explicitly undefined requested rowset.
+
+## Final emitted API verification
+
+Code SHA: af721a45d7169aeb68ce20a8ab6d742ecbcd640f (later commits contain
+verification notes). API artifact SHA-256:
+597AB34D0A5CF8ACA687CB826F0579288244D756D1133DFD4A53697FD9DC083C.
+Wasm is 11,704,340 bytes (11.16 MiB), below the 25 MiB ceiling, with
+18 imports and no Asyncify imports. The same eight assertions and per-table
+counts in the corrected table above passed on this final artifact (exit 0).
+
+The main gates below ran from the repository root. A zero exit reports a local
+success; the native-extension advisory from doctor is not removed.
+
+| Command | Exit / result |
+| --- | --- |
+| cargo run --locked -p xtask -- codegen --check | 0 |
+| cargo test --workspace --locked | 0, 41 tests |
+| pnpm -r run typecheck | 0 |
+| pnpm --filter @railwork/host-wintercg run build | 0 |
+| node --test packages/host-wintercg/test/*.test.mjs | 0, 40 tests |
+| ruby -c (modified Ruby sources and tests) | 0 |
+| ruby gems/railwork-d1/test/native-active-record-ack.rb | 0, 3 tests/22 assertions |
+| cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --json | 0 |
+| node examples/rails-api-full/verify.mjs --dist dist/rails-api-full-d1-final --build-hygiene | 0, one VM |
+| node examples/rails-api-full/verify.mjs --dist dist/rails-api-full-d1-final --hygiene-fixture --http-vms 2 | 0, two VM |
+| node tests/workerd/d1-acknowledgements.mjs dist/rails-api-full-d1-final | 0, 8 cases |
+| cargo run --locked -p railwork-cli -- doctor --app examples/rails-api-full --wasm dist/rails-api-full-d1-final/railwork.wasm --json | 0 |
+| node tests/workerd/d1-cold-paired.mjs dist/rails-api-full dist/rails-api-full-d1-final | 0, 36 isolates |
+| node examples/rails-api-full/verify-enterprise.mjs dist/rails-api-full-d1-final dist | 0, final API + existing auxiliary artifacts |
+
+Full one- and two-VM gate cold samples: 11/11/12 ms (median 11) and
+12/11/15 ms (median 12). Estimated memory: 20.41 MB and 35.47 MB,
+respectively, below the 128 MB ceiling. Both passed the secret-handling,
+queue, adapter, and concurrency checks. Enterprise observed one effect,
+one outbox row, one receipt over 12 concurrent requests split across two
+Workers, then HTTP 409 for a conflicting payload without another mutation.
+
+### Matched cold control, all samples in milliseconds
+
+Measurement starts when the route first needs its guest and ends when the
+guest is constructed; it is not full request latency. It measures first
+boot in each configured mode, not the sum of two lazy guest startups.
+Both artifacts use the same local workerd harness, alternating order on
+trial 2. The auxiliary builds began only after the timed trials finished.
+
+| Trial | VMs | Control samples | Final samples | Control median | Final median |
+| --- | ---: | --- | --- | ---: | ---: |
+| 1 | 1 | 18/11/16 | 14/15/12 | 16 | 14 |
+| 1 | 2 | 19/13/14 | 16/13/13 | 14 | 13 |
+| 2 | 1 | 11/12/11 | 13/17/11 | 11 | 13 |
+| 2 | 2 | 13/11/18 | 12/12/11 | 13 | 12 |
+| 3 | 1 | 11/12/11 | 11/14/11 | 11 | 11 |
+| 3 | 2 | 12/14/12 | 13/13/16 | 12 | 13 |
+
+12/12 medians meet the 25 ms ceiling. Two candidate medians rose by 2 ms
+and 1 ms; these short local runs do not establish a performance gain.
+The interim runs above are retained rather than merged into the timed set.
+Fresh auxiliary bundle builds and their reruns are tracked separately; the known
+API fault proof and measurements are not contingent on their completion.
