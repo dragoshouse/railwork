@@ -413,7 +413,7 @@ The [v0.4.0 release notes](docs/release-v0.4.0.md) record controlled alternating
 | Cold start, pooled median across 3×3 fresh isolates | 14.0 ms (baseline `35bf4e2`: 14.0 ms; budget `< 25 ms`) |
 | Estimated isolate memory | 20.40 MB (2 VMs: 35.46 MB) vs. the [128 MB Workers limit](https://developers.cloudflare.com/workers/platform/limits/#memory) |
 | Rust workspace tests | 41/41 |
-| WinterCG JS host tests | 37/37 |
+| WinterCG JS host tests | 38/38 |
 | Ruby unit & ABI tests | All passing (D1 text/binary, outcomes, ABI v0.1–v0.4, source encoding, KV store) |
 | Enterprise `workerd` E2E (`verify-enterprise.mjs`) | 10/10 groups passing (incl. 2-Worker 12× concurrent idempotency + 409 conflict) |
 
