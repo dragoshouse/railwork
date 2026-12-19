@@ -157,7 +157,15 @@ export async function executeD1(frame: Uint8Array, env: Record<string, unknown> 
     // Mode 1 can also run a statement with RETURNING and is not inferred read-only.
     outcome = "RW_D1_OUTCOME_UNKNOWN: ";
     const results = op === 3 ? await db.batch!(prepared) : [await prepared[0][op === 2 ? "run" : "all"]()];
-    if (results.length !== stmts.length || results.some((r) => r.success === false)) throw new Error("D1 did not return a successful result for every statement");
+    if (!Array.isArray(results) || results.length !== stmts.length) {
+      throw new Error("D1 did not acknowledge every statement");
+    }
+    // An array can have the expected length but still omit a statement slot.
+    for (let i = 0; i < stmts.length; i++) {
+      if (!Object.hasOwn(results, i) || results[i]?.success !== true) {
+        throw new Error("D1 did not acknowledge every statement");
+      }
+    }
     outcome = "RW_D1_RESULT_UNAVAILABLE: ";
     const metadata = results.map(({ meta }) => {
       const duration = meta?.duration;

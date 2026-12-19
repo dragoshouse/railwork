@@ -744,11 +744,22 @@ const guests = [];
 let coldStartMs = -1, activeRequests = 0, maxActiveRequests = 0, bootId;
 const queueOutcomes = [];
 function delayedD1(db) {
+  const acks = new WeakMap();
   return {
-    batch: (stmts) => db.batch(stmts),
+    async batch(stmts) {
+      switch (acks.get(stmts[0])) {
+        case "empty": return [];
+        case "partial": return [{ success: true }, {}];
+        case "invalid": return [{ success: true }, { success: "true" }];
+        case "lost": await db.batch(stmts); return [];
+        default: return db.batch(stmts);
+      }
+    },
     prepare: (sql) => ({ bind: (...values) => {
       const statement = db.prepare(sql).bind(...values);
-      if (!sql.includes("railwork_concurrency")) return statement;
+      const ack = sql.split('railwork_ack_')[1]?.split(' ')[0];
+      if (ack) acks.set(statement, ack);
+      if (!sql.includes('railwork_concurrency')) return statement;
       return { async all() { await scheduler.wait(12); return statement.all(); } };
     } }),
   };
@@ -951,6 +962,19 @@ export default {
     assert.equal(selected.rows[0][3], null);
     assert.deepEqual(selected.rows.slice(1).map((r) => r[0]), ["batch-a", "batch-b"]);
     console.log("[workerd] D1 typed params + atomic batch commit + SELECT: PASS");
+    for (const kind of ["empty", "partial", "invalid", "lost"]) {
+      const rows = ["first", "second"].map((suffix) => ({
+        sql: insertSql + " /* railwork_ack_" + kind + " */",
+        params: ["ack-" + kind + "-" + suffix, 1, null, null],
+      }));
+      await assert.rejects(d1Exec(3, rows), /RW_D1_OUTCOME_UNKNOWN:/, kind);
+      const persisted = await d1Exec(1, [{
+        sql: "SELECT COUNT(*) AS n FROM d1_verify WHERE text_value LIKE ?",
+        params: ["ack-" + kind + "-%"],
+      }]);
+      assert.deepEqual(persisted.rows, [[kind === "lost" ? 2 : 0]], kind);
+    }
+    console.log("[workerd] D1 malformed acknowledgements: four uncertain outcomes, no false success or duplicate writes");
 
     const publicD1 = await (await expectStatus(await fetch(`${baseUrl}/__verify/d1-client`, { method: "POST", headers: commonHeaders }), 200, "public D1 client")).json();
     assert.deepEqual(publicD1.reading, [["Lectura de prueba"]]);

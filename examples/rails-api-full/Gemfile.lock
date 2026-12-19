@@ -1,31 +1,31 @@
 PATH
   remote: ../../gems/railwork-d1
   specs:
-    railwork-d1 (0.3.1)
-      railwork (= 0.3.1)
+    railwork-d1 (0.3.2)
+      railwork (= 0.3.2)
 
 PATH
   remote: ../../gems/railwork-firebase
   specs:
-    railwork-firebase (0.3.1)
-      railwork (= 0.3.1)
+    railwork-firebase (0.3.2)
+      railwork (= 0.3.2)
 
 PATH
   remote: ../../gems/railwork-mongo
   specs:
-    railwork-mongo (0.3.1)
-      railwork (= 0.3.1)
+    railwork-mongo (0.3.2)
+      railwork (= 0.3.2)
 
 PATH
   remote: ../../gems/railwork-pg
   specs:
-    railwork-pg (0.3.1)
-      railwork (= 0.3.1)
+    railwork-pg (0.3.2)
+      railwork (= 0.3.2)
 
 PATH
   remote: ../../gems/railwork
   specs:
-    railwork (0.3.1)
+    railwork (0.3.2)
       rack (~> 3.0)
 
 GEM

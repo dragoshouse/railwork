@@ -582,7 +582,7 @@ checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 
 [[package]]
 name = "railwork-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "railwork-vfs",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "railwork-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -611,11 +611,11 @@ dependencies = [
 
 [[package]]
 name = "railwork-cruby-sys"
-version = "0.3.1"
+version = "0.3.2"
 
 [[package]]
 name = "railwork-vfs"
-version = "0.3.1"
+version = "0.3.2"
 
 [[package]]
 name = "rand"
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.3.1"
+version = "0.3.2"
 
 [[package]]
 name = "zerocopy"
