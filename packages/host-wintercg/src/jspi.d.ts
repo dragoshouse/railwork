@@ -39,10 +39,12 @@ export interface RailworkHostOptions {
   telemetry?: import("./telemetry.js").TelemetrySink;
   env?: Record<string, unknown>;
   kv?: RailworkKVBinding;
+  localKv?: { maxEntries?: number; maxValueBytes?: number; clock?: () => number };
   queues?: Record<string, RailworkQueueBinding>;
   maxRequestBodyBytes?: number;
   maxResponseBodyBytes?: number;
   maxOutboundBodyBytes?: number;
+  maxD1ResponseBytes?: number;
   outboundTimeoutMs?: number;
   localQueueBindings?: readonly string[];
   fetch?: typeof globalThis.fetch;

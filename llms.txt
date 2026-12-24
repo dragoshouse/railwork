@@ -1,13 +1,17 @@
 # Railwork
 
-> Alpha CRuby runtime for Rails/Rack applications in Cloudflare Workers.
+> CRuby runtime for Rails/Rack applications in Cloudflare Workers (v0.4.0 release candidate).
 
 ## Start here
 - [Quickstart](docs/quickstart.md): tools, CLI, and verification.
-- [Architecture](docs/architecture.md): Rust crates, ABI, ENV, concurrency, queue.
+- [Architecture](docs/architecture.md): Rust crates, ABI, ENV, concurrency, queue, explicit bindings.
+- [Release v0.4.0](docs/release-v0.4.0.md): ADRs, breaking changes, compatibility matrix, migration and rollback.
+- [Upgrading](docs/upgrading.md): upgrade and rollback checklist.
 
 ## Adapters
-- [D1](docs/d1.md): D1 bindings and batch semantics.
+- [D1](docs/d1.md): text/blob/exact_text boundaries, unambiguous outcomes, batch rowsets, SQL guards, migration.
+- [Background](docs/background.md): named queues, cron, explicit KV/D1/Queue declarations.
+- [Observability](docs/observability.md): allowlisted host telemetry.
 - [PostgreSQL](docs/postgres.md): socket and SQL proxy transports.
 - [MongoDB](docs/mongodb.md): experimental OP_MSG and Mongoid compatibility.
 - [Firebase](docs/firebase.md): experimental Firestore, RTDB, authentication.

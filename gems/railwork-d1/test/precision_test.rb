@@ -25,5 +25,11 @@ end
 raise "BLOB bytes changed" unless adapter.send(:encode_param, "\x00\xff".b) == [4, "\x00\xff".b]
 raise "null tag changed" unless adapter.send(:encode_param, nil) == [0, "".b]
 frame = [1, 0, 1 << 53, 0, 0].pack("CVq<vV")
-rejected { adapter.send(:decode_frame, frame) }
+begin
+  adapter.send(:decode_frame, frame)
+  raise "unsafe post-execution last_row_id was silently accepted"
+rescue Railwork::D1::ResultUnavailable => e
+  raise "expected result_unavailable phase" unless e.result_unavailable? && e.execution_confirmed? && !e.safe_to_retry?
+  raise "expected precision cause" unless e.cause_category == :precision
+end
 puts "D1 numeric precision guards passed"

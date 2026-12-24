@@ -6,12 +6,13 @@ Telemetry is opt-in. The host helper takes an optional sink and returns no emitt
 | --- | --- |
 | request | HTTP status |
 | d1 | statements, rows read, rows written |
+| kv | none |
 | queue | acknowledged and retried message counts |
 | scheduled | none |
 | boot | Wasm linear memory bytes, if available |
 | resources | Wasm linear memory bytes |
 
-All except `resources` carry duration in milliseconds and outcome. For failures, supply one coarse, constant error category: `binding`, `database`, `timeout`, `cancelled`, `validation`, `runtime`, or `unknown`. Never derive categories from error text. Omit unavailable counts rather than recording zero. Linear-memory bytes are not isolate RSS or JavaScript-heap size.
+All except `resources` carry duration in milliseconds and outcome. For failures, supply one coarse, constant error category: `binding`, `database`, `provider`, `timeout`, `cancelled`, `validation`, `runtime`, or `unknown`. Never derive categories from error text. Omit unavailable counts rather than recording zero. Linear-memory bytes are not isolate RSS or JavaScript-heap size.
 
 The host should start timers with a monotonic clock. Emit in the operation's existing completion or failure path, not during retries or body iteration, and never use telemetry to decide whether to retry. For example, a host integrating the helper can do:
 

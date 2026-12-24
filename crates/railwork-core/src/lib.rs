@@ -131,7 +131,7 @@ extern "C" fn bootstrap_entry(_argc: c_int, _argv: *mut *mut c_char) -> c_int {
     load_gem_bridge_from_vfs();
     if asyncify::in_wizer_init() && vfs::file_exists("/app/config/railwork.preload.rb") {
         let ready = ruby_ffi::eval_protect(
-            "path = '/app/config/railwork.preload.rb'; eval(Railwork::RackBridge.read_app_file(path), TOPLEVEL_BINDING, path, 1); Railwork::RackBridge.app ? true : false"
+            "path = '/app/config/railwork.preload.rb'; eval(Railwork::RackBridge.read_ruby_source(path), TOPLEVEL_BINDING, path, 1); Railwork::RackBridge.app ? true : false"
         ).expect("railwork: snapshot preload failed");
         // Only an application that explicitly registers a ready Rack app in the
         // optional preload can skip config.ru. Other apps get a normal runtime boot.
@@ -204,9 +204,8 @@ fn load_app_config_from_vfs() {
 begin
   Railwork::RackBridge.load_config_ru('/app/config.ru')
 rescue Exception => e
-  msg = "#{e.class}: #{e.message} (#{Array(e.backtrace).first(5).join(' | ')})"
-  Railwork::RackBridge.boot_error = msg
-  $stderr.puts("railwork: config.ru boot failed: #{msg}")
+  Railwork::RackBridge.boot_error = "application boot failed"
+  $stderr.puts("railwork: config.ru boot failed (#{e.class})")
 end
 "##,
     );
@@ -378,8 +377,8 @@ fn run_dispatch(ptr_in: *const u8, len: usize, queue: bool) -> u64 {
     } else {
         match binary_abi::decode_request(buf) {
             Ok(req) => Dispatch::Http(req),
-            Err(e) => return pack_response(&ResponseFrame::plain_text(
-                400, &format!("railwork: malformed request frame: {}", e),
+            Err(_) => return pack_response(&ResponseFrame::plain_text(
+                400, "railwork: malformed request frame",
             )),
         }
     };
@@ -411,8 +410,8 @@ fn dispatch_queue_to_ruby(payload: &[u8]) -> ResponseFrame {
             let result = ruby_ffi::GcPinned::new(value);
             if let Ok(status) = ruby_ffi::protect(|| ruby_ffi::array_entry(result.get(), 0)) {
                 let status = ruby_ffi::num_to_i64(status);
-                let message = ruby_ffi::string_to_rust_string(ruby_ffi::array_entry(result.get(), 1));
-                return ResponseFrame::plain_text(if status == 200 { 200 } else { 500 }, &message);
+                let message = if status == 200 { "ok" } else { "railwork: queue job failed" };
+                return ResponseFrame::plain_text(if status == 200 { 200 } else { 500 }, message);
             }
         }
         Err(_) => {}
@@ -467,12 +466,7 @@ fn dispatch_to_ruby(request: &RequestFrame) -> Result<ResponseFrame, String> {
     let triple = match result {
         Ok(v) => v,
         Err(_) => {
-            let message = ruby_ffi::eval_protect(
-                r##"$! ? "#{$!.class}: #{$!.message}" : 'ruby exception'"##,
-            )
-            .map(ruby_ffi::string_to_rust_string)
-            .unwrap_or_else(|_| "ruby exception".to_string());
-            return Err(format!("railwork: Rack app raised: {}", message));
+            return Err("railwork: internal application error".to_string());
         }
     };
 
@@ -512,7 +506,7 @@ fn dispatch_to_ruby(request: &RequestFrame) -> Result<ResponseFrame, String> {
         Ok(encoded_value) => {
             let bytes = ruby_ffi::string_to_bytes(encoded_value);
             binary_abi::decode_response(&bytes)
-                .map_err(|e| format!("railwork: invalid response from Rack app: {}", e))
+                .map_err(|_| "railwork: invalid response from Rack app".to_string())
         }
         Err(_) => Err("railwork: failed to read Rack response triple".to_string()),
     }

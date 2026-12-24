@@ -6,9 +6,7 @@
 
 use crate::ext::openssl::rust_crypto_op;
 use crate::pack_bytes;
-use std::collections::BTreeMap;
 use std::ffi::c_int;
-use std::ptr;
 
 extern "C" {
     #[link_name = "__real___wasi_random_get"]
@@ -18,27 +16,6 @@ extern "C" {
     fn real_fd_write(fd: u32, iovs: *const u8, iovs_len: usize, nwritten: *mut u32) -> u16;
     #[link_name = "__real___wasi_proc_exit"]
     fn real_proc_exit(code: u32) -> !;
-}
-
-static mut STUB_KV: Option<BTreeMap<Vec<u8>, Vec<u8>>> = None;
-static mut STUB_QUEUES: Option<Vec<(Vec<u8>, Vec<u8>)>> = None;
-
-fn kv_map() -> &'static mut BTreeMap<Vec<u8>, Vec<u8>> {
-    unsafe {
-        if (*ptr::addr_of!(STUB_KV)).is_none() {
-            STUB_KV = Some(BTreeMap::new());
-        }
-        (*ptr::addr_of_mut!(STUB_KV)).as_mut().unwrap()
-    }
-}
-
-fn queue_vec() -> &'static mut Vec<(Vec<u8>, Vec<u8>)> {
-    unsafe {
-        if (*ptr::addr_of!(STUB_QUEUES)).is_none() {
-            STUB_QUEUES = Some(Vec::new());
-        }
-        (*ptr::addr_of_mut!(STUB_QUEUES)).as_mut().unwrap()
-    }
 }
 
 unsafe fn slice_from<'a>(p: *const u8, len: usize) -> &'a [u8] {
@@ -129,39 +106,31 @@ pub extern "C" fn host_d1_exec(_req_frame_ptr: *const u8, _req_frame_len: usize)
 }
 
 #[no_mangle]
-pub extern "C" fn host_kv_get(key_ptr: *const u8, key_len: usize) -> u64 {
-    let key = unsafe { slice_from(key_ptr, key_len) };
-    match kv_map().get(key) {
-        Some(val) => pack_bytes(val),
-        None => 0,
-    }
+pub extern "C" fn host_kv_get(_key_ptr: *const u8, _key_len: usize) -> u64 {
+    // 2 => unconfigured KV binding (no silent in-memory fallback in Wizer/stub mode).
+    2
 }
 
 #[no_mangle]
 pub extern "C" fn host_kv_put(
-    key_ptr: *const u8,
-    key_len: usize,
-    val_ptr: *const u8,
-    val_len: usize,
+    _key_ptr: *const u8,
+    _key_len: usize,
+    _val_ptr: *const u8,
+    _val_len: usize,
     _ttl_secs: u32,
 ) -> c_int {
-    let key = unsafe { slice_from(key_ptr, key_len) }.to_vec();
-    let val = unsafe { slice_from(val_ptr, val_len) }.to_vec();
-    kv_map().insert(key, val);
-    0
+    // -2 => unconfigured KV binding.
+    -2
 }
 
 #[no_mangle]
 pub extern "C" fn host_queue_send(
-    queue_ptr: *const u8,
-    queue_len: usize,
-    payload_ptr: *const u8,
-    payload_len: usize,
+    _queue_ptr: *const u8,
+    _queue_len: usize,
+    _payload_ptr: *const u8,
+    _payload_len: usize,
 ) -> c_int {
-    let q = unsafe { slice_from(queue_ptr, queue_len) }.to_vec();
-    let payload = unsafe { slice_from(payload_ptr, payload_len) }.to_vec();
-    queue_vec().push((q, payload));
-    0
+    -1
 }
 
 #[no_mangle]

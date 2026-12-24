@@ -97,8 +97,8 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
         def unquoted_false = 0
 
         def execute(sql, name = nil, allow_retry: false)
-          @d1_mode = 2
-          result = internal_execute(sql, name, allow_retry: allow_retry)
+          @d1_mode = 9
+          result = internal_execute(sql, name, allow_retry: false)
           reclaim_ddl_memory(sql)
           result
         ensure
@@ -128,7 +128,7 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
           @tx_buffer = nil
           return if statements.empty?
 
-          result = d1_exec(3, statements)
+          result = d1_exec(10, statements)
           @last_affected_rows = result.changes
           @last_inserted_id = result.last_row_id
           result
@@ -189,10 +189,10 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
                        if @tx_buffer.any?
                          raise Railwork::D1BatchIsolationError, "D1 cannot read uncommitted buffered writes"
                        end
-                       d1_exec(1, [[sql, type_casted_binds]])
+                       d1_exec(8, [[sql, type_casted_binds]])
                      end
                    else
-                     d1_exec(@d1_mode || 1, [[sql, type_casted_binds]])
+                     d1_exec(@d1_mode || 8, [[sql, type_casted_binds]])
                    end
           @last_affected_rows = result.changes
           @last_inserted_id = result.last_row_id
@@ -211,9 +211,12 @@ if defined?(ActiveRecord::ConnectionAdapters::AbstractAdapter)
 
         def d1_exec(mode, statements)
           response = Railwork::D1.exec_frame(encode_frame(mode, statements))
-          raise Railwork::D1::Error, "host_d1_exec returned an empty response" if response.nil?
+          if response.nil?
+            raise Railwork::D1.build_error(:outcome_unknown, :protocol, code: "d1.outcome_unknown.empty_response")
+          end
 
-          decode_frame(response)
+          expected_meta = mode >= 8 ? statements.length : nil
+          decode_frame(response, expected_metadata: expected_meta, expect_batch_rowsets: mode == 11)
         end
 
         def reclaim_ddl_memory(sql)
