@@ -136,6 +136,24 @@ pub fn init_ruby() {
             b"ASCII\0".as_ptr() as *const c_char,
             b"US-ASCII\0".as_ptr() as *const c_char,
         );
+        // Dummy encodings and aliases referenced by stdlib unicode_normalize/normalize.rb.
+        for enc_name in [
+            b"UTF-16BE\0".as_slice(),
+            b"UTF-16LE\0".as_slice(),
+            b"UTF-32BE\0".as_slice(),
+            b"UTF-32LE\0".as_slice(),
+            b"GB18030\0".as_slice(),
+        ] {
+            let _ = rb_encdb_dummy(enc_name.as_ptr() as *const c_char);
+        }
+        let _ = rb_encdb_alias(
+            b"UCS-2BE\0".as_ptr() as *const c_char,
+            b"UTF-16BE\0".as_ptr() as *const c_char,
+        );
+        let _ = rb_encdb_alias(
+            b"UCS-4BE\0".as_ptr() as *const c_char,
+            b"UTF-32BE\0".as_ptr() as *const c_char,
+        );
     }
 }
 

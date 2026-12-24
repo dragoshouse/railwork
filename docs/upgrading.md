@@ -9,3 +9,5 @@
 An ABI change is a release dependency, not automatically a public Ruby API break. Document whether an older host can read the new frames, whether an older Ruby gem can issue them, and how errors are reported by either pairing. Do not claim a pairing is supported without tests. A release that rejects formerly accepted but lossy inputs or unsafe configuration should explicitly list the rejected cases and the migration path.
 
 If a preload hook uses Ruby crypto randomness, move that logic into un-snapshotted runtime boot or a request handler. Do not replace it with seeded randomness. If an application stored secrets generated during a previous snapshot build, discard those snapshots and rotate the affected secrets.
+
+When upgrading from `v0.3.1` or `v0.3.2` to `v0.4.0`, see the breaking changes, `TEXT`/`BLOB` migration steps, compatibility matrix, and rollback checklist in [docs/release-v0.4.0.md](release-v0.4.0.md). Always restore the exact previous `worker.js`, `host/` modules, and `railwork.wasm` together when rolling back.

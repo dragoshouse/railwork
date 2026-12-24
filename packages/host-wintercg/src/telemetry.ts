@@ -3,7 +3,7 @@
  * allowlist so a structurally compatible input cannot smuggle request data.
  */
 export type TelemetryOutcome = "ok" | "error";
-export type TelemetryError = "binding" | "database" | "timeout" | "cancelled" | "validation" | "runtime" | "unknown";
+export type TelemetryError = "binding" | "database" | "provider" | "timeout" | "cancelled" | "validation" | "runtime" | "unknown";
 
 type Timing = { durationMs: number; outcome: TelemetryOutcome; error?: TelemetryError };
 
@@ -12,6 +12,7 @@ export type TelemetryEvent =
   | ({ kind: "queue"; acknowledged?: number; retried?: number } & Timing)
   | ({ kind: "scheduled" } & Timing)
   | ({ kind: "d1"; rowsRead?: number; rowsWritten?: number; statements?: number } & Timing)
+  | ({ kind: "kv" } & Timing)
   | ({ kind: "boot"; wasmMemoryBytes?: number } & Timing)
   | { kind: "resources"; wasmMemoryBytes: number };
 
@@ -30,7 +31,7 @@ function timing(event: Timing): Timing {
 
   let error: TelemetryError = "unknown";
   switch (event.error) {
-    case "binding": case "database": case "timeout": case "cancelled":
+    case "binding": case "database": case "provider": case "timeout": case "cancelled":
     case "validation": case "runtime": case "unknown":
       error = event.error;
   }
@@ -49,6 +50,8 @@ function sanitize(event: TelemetryEvent): TelemetryEvent | undefined {
       return { kind: "scheduled", ...timing(event) };
     case "d1":
       return { kind: "d1", ...timing(event), rowsRead: count(event.rowsRead), rowsWritten: count(event.rowsWritten), statements: count(event.statements) };
+    case "kv":
+      return { kind: "kv", ...timing(event) };
     case "boot":
       return { kind: "boot", ...timing(event), wasmMemoryBytes: count(event.wasmMemoryBytes) };
     case "resources": {

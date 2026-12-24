@@ -3,6 +3,8 @@ import { createTelemetry } from "./telemetry.js";
 export type { TelemetryEvent, TelemetrySink } from "./telemetry.js";
 import { consumeQueue, queueProducer } from "./background.js";
 export { workerQueueOptions } from "./background.js";
+import { createKvBridge } from "./kv.js";
+export { workerKvOptions, workerD1Options } from "./kv.js";
 // Railwork WinterCG JSPI host (< 130 lines): binds Contract Lock v2 host_* imports via WebAssembly.Suspending.
 import type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket } from "./jspi.js";
 export type { RailworkHostOptions, RailworkQueueBatch, WinterCGSocket, RailworkKVBinding, RailworkQueueBinding } from "./jspi.js";
@@ -22,11 +24,13 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
   const requestLimit = limit(opts.maxRequestBodyBytes ?? opts.env?.RAILWORK_MAX_REQUEST_BODY_BYTES, "request body limit", 8 * MiB, 32 * MiB);
   const responseLimit = limit(opts.maxResponseBodyBytes ?? opts.env?.RAILWORK_MAX_RESPONSE_BODY_BYTES, "response body limit", 8 * MiB, 32 * MiB);
   const outboundLimit = limit(opts.maxOutboundBodyBytes ?? opts.env?.RAILWORK_MAX_OUTBOUND_BODY_BYTES, "outbound body limit", 8 * MiB, 32 * MiB);
+  const d1ResponseLimit = limit(opts.maxD1ResponseBytes ?? opts.env?.RAILWORK_MAX_D1_RESPONSE_BYTES, "D1 response body limit", 8 * MiB, 32 * MiB);
   const outboundTimeout = limit(opts.outboundTimeoutMs ?? opts.env?.RAILWORK_OUTBOUND_TIMEOUT_MS, "outbound HTTP timeout", 30_000, 120_000);
-  const socks = new Map<number, Sock>(), memKv = new Map<string, { v: Uint8Array; exp: number }>(), memQueues: Array<{ queue: string; payload: string }> = [];
+  const socks = new Map<number, Sock>(), memQueues: Array<{ queue: string; payload: string }> = [];
   const sendQueue = queueProducer(opts, memQueues);
   const bytes = (p: number, n: number) => new Uint8Array(mem.buffer, p, n), copy = (p: number, n: number) => (n > 0 ? bytes(p, n).slice() : new Uint8Array(0));
   const pack = (b: Uint8Array): bigint => { const p = ex.railwork_alloc(b.length); if (b.length) new Uint8Array(mem.buffer, p, b.length).set(b); return (BigInt(p >>> 0) << 32n) | BigInt(b.length >>> 0); };
+  const kvBridge = createKvBridge(opts, emit, pack);
   const host = {
     host_crypto_op: susp(async (alg: number, kp: number, kl: number, ip: number, il: number, dp: number, dl: number): Promise<bigint> => {
       try {
@@ -50,9 +54,9 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     host_tcp_read: susp(async (fd: number, max: number): Promise<bigint> => { const st = socks.get(fd); if (!st || max <= 0) return 0n; while (st.q.length === 0) { const { done, value } = await st.r.read(); if (done) return 0n; if (value?.length) st.q = value; } const out = st.q.subarray(0, max); st.q = st.q.subarray(out.length); return pack(out); }),
     host_tcp_close: (fd: number) => { const st = socks.get(fd); if (st) { socks.delete(fd); void Promise.resolve(st.s.close()).catch(() => {}); } },
     host_http_fetch: susp(async (rp: number, rl: number): Promise<bigint> => { try { const req = decodeOutboundHttp(copy(rp, rl)), h = new Headers(); for (const [k, v] of req.hdrs) h.append(k, v); const deadline = AbortSignal.timeout(outboundTimeout), signal = activeRequest ? AbortSignal.any([deadline, activeRequest]) : deadline; const r = await (opts.fetch ?? globalThis.fetch)(req.url, { method: req.method, headers: h, signal, body: req.method === "GET" || req.method === "HEAD" ? undefined : (req.body as BodyInit) }); return pack(encodeHttpResponse(r.status, headerPairs(r.headers), await readBody(r, outboundLimit, signal))); } catch { return 0n; } }),
-    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env, emit))),
-    host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => { const k = dec.decode(copy(kp, kl)); if (opts.kv) { const v = await opts.kv.get(k, "arrayBuffer"); return v ? pack(new Uint8Array(v)) : 0n; } const e = memKv.get(k); if (!e || (e.exp > 0 && Date.now() > e.exp)) { memKv.delete(k); return 0n; } return pack(e.v); }),
-    host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => { const k = dec.decode(copy(kp, kl)), v = copy(vp, vl); if (opts.kv) { if (ttl === 0xffffffff) await opts.kv.delete(k); else await opts.kv.put(k, v, ttl >= 60 ? { expirationTtl: ttl } : undefined); return 0; } if (ttl === 0xffffffff) memKv.delete(k); else memKv.set(k, { v, exp: ttl > 0 ? Date.now() + ttl * 1000 : 0 }); return 0; }),
+    host_d1_exec: susp(async (rp: number, rl: number): Promise<bigint> => pack(await executeD1(copy(rp, rl), opts.env, emit, d1ResponseLimit))),
+    host_kv_get: susp(async (kp: number, kl: number): Promise<bigint> => kvBridge.get(copy(kp, kl))),
+    host_kv_put: susp(async (kp: number, kl: number, vp: number, vl: number, ttl: number): Promise<number> => kvBridge.put(copy(kp, kl), copy(vp, vl), ttl)),
     host_queue_send: susp((qp: number, ql: number, pp: number, pl: number) => sendQueue(dec.decode(copy(qp, ql)), dec.decode(copy(pp, pl)))),
     host_fd_write: (fd: number, p: number, n: number) => { console[fd === 2 ? "error" : "log"](dec.decode(bytes(p, n)).replace(/\n$/, "")); return 0; },
     host_time_ns: () => BigInt(Date.now()) * 1000000n,
@@ -113,5 +117,5 @@ export async function createRailworkHost(source: ArrayBuffer | Uint8Array | WebA
     catch (e) { emit({ kind: "request", durationMs: time() - start, outcome: "error", error: req.signal.aborted ? "cancelled" : "runtime" }); throw e; }
     finally { emit({ kind: "resources", wasmMemoryBytes: mem.buffer.byteLength }); }
   };
-  return { instance: inst, exports: ex, fetch: observedFetch, queue, scheduled, kv: memKv, queues: memQueues };
+  return { instance: inst, exports: ex, fetch: observedFetch, queue, scheduled, kv: kvBridge.localStore, queues: memQueues };
 }

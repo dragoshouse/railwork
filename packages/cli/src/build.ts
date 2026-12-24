@@ -363,17 +363,20 @@ function formatBytes(n: number): string {
 
 function writeWorkerEntry(outDir: string): void {
   const workerSource = `import { connect } from "cloudflare:sockets";
-import { createRailworkHost, workerQueueOptions } from "./host/index.js";
+import { createRailworkHost, workerD1Options, workerKvOptions, workerQueueOptions } from "./host/index.js";
 import { createHttpVmLanes, httpVmCount, httpVmRoutes } from "./host/http-vms.js";
 import railworkWasm from "./railwork.wasm";
 
 let runtime;
 function getRuntime(env) {
   if (!runtime) {
+    workerD1Options(env);
+    const kvOpts = workerKvOptions(env);
+    const queueOpts = workerQueueOptions(env);
     const count = httpVmCount(env?.RAILWORK_HTTP_VMS);
     const routes = httpVmRoutes(env?.RAILWORK_HTTP_VM_ROUTES, count);
     const pool = createHttpVmLanes((primary) => createRailworkHost(railworkWasm, {
-      env, kv: env?.RAILWORK_KV, ...workerQueueOptions(env),
+      env, ...kvOpts, ...queueOpts,
       tcpConnect: primary ? (hostname, port, tls) =>
         connect({ hostname, port }, { secureTransport: tls ? "on" : "starttls" }) : undefined,
     }), count);
@@ -493,7 +496,7 @@ function main(): void {
     const hostDest = join(opts.outDir, "host");
     mkdirSync(hostDest, { recursive: true });
     cpSync(hostDist, join(hostDest, "index.js"), { recursive: false });
-    for (const name of ["abi.js", "abi_generated.js", "background.js", "http.js", "http-vms.js", "telemetry.js", "jspi.d.ts"]) {
+    for (const name of ["abi.js", "abi_generated.js", "d1.js", "kv.js", "background.js", "http.js", "http-vms.js", "telemetry.js", "jspi.d.ts"]) {
       const source = hostDist.replace(/index\.js$/, name);
       if (existsSync(source)) cpSync(source, join(hostDest, name));
     }

@@ -54,7 +54,9 @@ test("D1 does not retry an interrupted execution or fall through unknown binding
   const prepared = { bind: () => prepared, run: async () => { executions++; throw new Error("interrupted"); } };
   const response = Buffer.from(await executeD1(extended, { DB: { prepare: () => prepared } }));
   assert.equal(response[0], 0);
-  assert.match(response.subarray(3).toString("utf8"), /^RW_D1_OUTCOME_UNKNOWN:/);
+  const msg = response.subarray(3).toString("utf8");
+  assert.match(msg, /^RW_D1_OUTCOME_UNKNOWN:/);
+  assert.ok(!msg.includes("interrupted"), "provider error prose leaked in legacy error frame");
   assert.equal(executions, 1);
   const missing = Buffer.from(await executeD1(extended, { OTHER: { prepare: () => prepared } }));
   assert.match(missing.subarray(3).toString("utf8"), /^RW_D1_BINDING:/);

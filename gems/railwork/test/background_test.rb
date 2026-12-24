@@ -20,9 +20,15 @@ class BackgroundTest < Minitest::Test
   Job = Struct.new(:queue_name, :job_id, :arguments)
 
   def setup
+    @saved_schedules = Railwork::QueueRunner.instance_variable_get(:@schedules)
+    Railwork::QueueRunner.instance_variable_set(:@schedules, nil)
     Railwork::Queue.calls = []
     Railwork::Queue.accept = false
     @adapter = ActiveJob::QueueAdapters::RailworkAdapter.new
+  end
+
+  def teardown
+    Railwork::QueueRunner.instance_variable_set(:@schedules, @saved_schedules)
   end
 
   def test_missing_queue_cannot_silently_accept_a_job
@@ -56,5 +62,14 @@ class BackgroundTest < Minitest::Test
     # A queue message's nested payload cannot select the cron execution path.
     assert_equal 500, Railwork::QueueRunner.run(JSON.generate(type: "job", body: JSON.generate(first))).first
     assert_equal 1, seen.length
+  end
+
+  def test_scheduled_event_is_noop_when_no_schedules_are_registered
+    valid = { "type" => "scheduled", "cron" => "*/5 * * * *", "scheduled_time" => 1_700_000_000_000 }
+    assert_equal [200, "no scheduled handlers registered"], Railwork::QueueRunner.run(JSON.generate(valid))
+    assert_equal 500, Railwork::QueueRunner.run(JSON.generate(valid.merge("scheduled_time" => "invalid"))).first
+    assert_equal 500, Railwork::QueueRunner.run(JSON.generate(valid.merge("scheduled_time" => -1))).first
+    assert_equal 500, Railwork::QueueRunner.run(JSON.generate(valid.merge("cron" => 123))).first
+    assert_equal 500, Railwork::QueueRunner.run(JSON.generate(type: "job", body: JSON.generate(valid))).first
   end
 end

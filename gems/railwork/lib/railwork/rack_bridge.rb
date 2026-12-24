@@ -26,7 +26,7 @@ module Railwork
           return [404, [["content-type", "text/plain; charset=utf-8"]], "Not found"]
         end
         if @app.nil?
-          msg = @boot_error ? "Railwork: boot error: #{@boot_error}" : "Railwork: no Rack app loaded"
+          msg = @boot_error ? "Railwork: application failed to boot" : "Railwork: no Rack app loaded"
           return [404, [["content-type", "text/plain; charset=utf-8"]], msg]
         end
 
@@ -65,21 +65,71 @@ module Railwork
       end
 
       def load_config_ru(path = "/app/config.ru")
-        source = read_app_file(path)
+        source = read_ruby_source(path)
         raise "Railwork: config.ru not found at #{path}" if source.nil?
 
         @app = evaluate_config_ru(source, path)
       end
 
       def read_app_file(path)
+        path_s = path.to_s
+        return read_ruby_source(path_s) if path_s.end_with?(".rb", ".ru")
+
+        read_raw_app_file(path_s)
+      end
+
+      def read_ruby_source(path)
+        raw = read_raw_app_file(path)
+        return nil if raw.nil?
+
+        decode_ruby_source(raw)
+      end
+
+      def decode_ruby_source(raw)
+        return nil if raw.nil?
+
+        source = raw.dup.force_encoding(Encoding::BINARY)
+        bom = source.start_with?("\xEF\xBB\xBF".b)
+        body = bom ? source.byteslice(3, source.bytesize - 3) : source
+        magic = extract_magic_encoding(body)
+        if magic
+          encoding = Encoding.find(magic)
+          if bom && encoding != Encoding::UTF_8
+            raise ArgumentError, "UTF-8 BOM conflicts with magic encoding #{encoding.name}"
+          end
+
+          return body.dup.force_encoding(encoding)
+        end
+
+        body.dup.force_encoding(Encoding::UTF_8)
+      end
+
+      private
+
+      def read_raw_app_file(path)
         if defined?(Railwork::VFS) && Railwork::VFS.respond_to?(:read)
           contents = Railwork::VFS.read(path)
           return contents unless contents.nil?
         end
-        File.read(path) if File.exist?(path.to_s)
+        File.binread(path) if File.exist?(path.to_s)
       end
 
-      private
+      def extract_magic_encoding(bytes)
+        lines = bytes.split("\n".b, 3)
+        line = lines[0].to_s
+        line = lines[1].to_s if line.start_with?("#!".b)
+        line = line.chomp("\r".b)
+        return nil unless line.start_with?("#".b)
+
+        if (match = /\A#.*-\*-.*\bcoding\s*[:=]\s*([A-Za-z0-9_-]+).*-\*-/i.match(line))
+          return match[1]
+        end
+        if (match = /\A#[^\r\n]*\b(?:en)?coding\s*[:=]\s*([A-Za-z0-9_-]+)/i.match(line))
+          return match[1]
+        end
+
+        nil
+      end
 
       def build_env(method, path, query, headers, body)
         env = {

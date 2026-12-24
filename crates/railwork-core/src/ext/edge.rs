@@ -1,13 +1,13 @@
 //! `Railwork::KV` & `Railwork::Queue` native bindings backed by Contract Lock v2
-//! `host_kv_get`, `host_kv_put`, `host_queue_send`. KV retains its native
-//! fallback; queues only accept delivery via an explicit host binding.
+//! `host_kv_get`, `host_kv_put`, `host_queue_send`. Both fail closed unless an
+//! explicit host binding is configured; there is no implicit in-memory fallback.
 
 #[cfg(target_arch = "wasm32")]
 use crate::asyncify;
 use crate::ruby_ffi::{self, GcPinned, Value};
 use crate::unpack_and_free;
-use std::collections::BTreeMap;
 use std::ffi::c_int;
+#[cfg(target_arch = "wasm32")]
 use std::ptr;
 
 #[cfg(target_arch = "wasm32")]
@@ -28,55 +28,110 @@ extern "C" {
     ) -> c_int;
 }
 
-static mut MEM_KV: Option<BTreeMap<Vec<u8>, Vec<u8>>> = None;
+const KV_GET_MISS: u64 = 0;
+const KV_GET_UNCONFIGURED: u64 = 2;
+const KV_GET_PROVIDER_ERROR: u64 = 3;
+const KV_GET_INVALID: u64 = 4;
 
+const KV_PUT_OK: c_int = 0;
+const KV_PUT_UNCONFIGURED: c_int = -2;
+const KV_PUT_INVALID: c_int = -4;
 
-fn mem_kv() -> &'static mut BTreeMap<Vec<u8>, Vec<u8>> {
-    unsafe {
-        if (*ptr::addr_of!(MEM_KV)).is_none() {
-            MEM_KV = Some(BTreeMap::new());
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KvError {
+    Configuration,
+    Provider,
+    Validation,
+}
+
+static mut KV_ERROR_CLASS: Value = 0;
+static mut KV_CONFIG_ERROR_CLASS: Value = 0;
+static mut KV_PROVIDER_ERROR_CLASS: Value = 0;
+
+unsafe fn raise_kv_error(err: KvError) -> ! {
+    match err {
+        KvError::Configuration => {
+            let klass = if KV_CONFIG_ERROR_CLASS != 0 {
+                KV_CONFIG_ERROR_CLASS
+            } else {
+                ruby_ffi::exception_class("RuntimeError")
+            };
+            ruby_ffi::raise(klass, "Railwork KV binding is not configured");
         }
-        (*ptr::addr_of_mut!(MEM_KV)).as_mut().unwrap()
+        KvError::Provider => {
+            let klass = if KV_PROVIDER_ERROR_CLASS != 0 {
+                KV_PROVIDER_ERROR_CLASS
+            } else {
+                ruby_ffi::exception_class("RuntimeError")
+            };
+            ruby_ffi::raise(klass, "Railwork KV provider operation failed");
+        }
+        KvError::Validation => {
+            ruby_ffi::raise(
+                ruby_ffi::exception_class("ArgumentError"),
+                "Railwork KV key or value is invalid",
+            );
+        }
     }
 }
 
+pub fn decode_kv_get(packed: u64) -> Result<Option<Vec<u8>>, KvError> {
+    match packed {
+        KV_GET_MISS => Ok(None),
+        KV_GET_UNCONFIGURED => Err(KvError::Configuration),
+        KV_GET_PROVIDER_ERROR => Err(KvError::Provider),
+        KV_GET_INVALID => Err(KvError::Validation),
+        _ => match unpack_and_free(packed) {
+            Some(v) => Ok(Some(v)),
+            None => Err(KvError::Provider),
+        },
+    }
+}
 
-pub fn kv_get(key: &[u8]) -> Option<Vec<u8>> {
+pub fn decode_kv_put(code: c_int) -> Result<(), KvError> {
+    match code {
+        KV_PUT_OK => Ok(()),
+        KV_PUT_UNCONFIGURED => Err(KvError::Configuration),
+        KV_PUT_INVALID => Err(KvError::Validation),
+        _ => Err(KvError::Provider),
+    }
+}
+
+pub fn kv_get(key: &[u8]) -> Result<Option<Vec<u8>>, KvError> {
     #[cfg(target_arch = "wasm32")]
     {
         if !asyncify::in_wizer_init() {
             let packed = unsafe { host_kv_get(key.as_ptr(), key.len()) };
-            return unpack_and_free(packed);
+            return decode_kv_get(packed);
         }
     }
-    let _ = unpack_and_free as *const ();
-    mem_kv().get(key).cloned()
+    let _ = key;
+    Err(KvError::Configuration)
 }
 
-pub fn kv_put(key: &[u8], val: &[u8], ttl_secs: u32) -> bool {
+pub fn kv_put(key: &[u8], val: &[u8], ttl_secs: u32) -> Result<(), KvError> {
     #[cfg(target_arch = "wasm32")]
     {
         if !asyncify::in_wizer_init() {
-            return unsafe {
-                host_kv_put(key.as_ptr(), key.len(), val.as_ptr(), val.len(), ttl_secs) == 0
-            };
+            let code = unsafe { host_kv_put(key.as_ptr(), key.len(), val.as_ptr(), val.len(), ttl_secs) };
+            return decode_kv_put(code);
         }
     }
-    let _ = ttl_secs;
-    mem_kv().insert(key.to_vec(), val.to_vec());
-    true
+    let _ = (key, val, ttl_secs);
+    Err(KvError::Configuration)
 }
 
-pub fn kv_delete(key: &[u8]) -> bool {
-    // Contract Lock v2 signals deletion via ttl_secs = u32::MAX with empty val or dedicated key removal.
+pub fn kv_delete(key: &[u8]) -> Result<(), KvError> {
+    // Contract Lock v2 signals deletion via ttl_secs = u32::MAX with empty val.
     #[cfg(target_arch = "wasm32")]
     {
         if !asyncify::in_wizer_init() {
-            return unsafe { host_kv_put(key.as_ptr(), key.len(), ptr::null(), 0, u32::MAX) == 0 };
+            let code = unsafe { host_kv_put(key.as_ptr(), key.len(), ptr::null(), 0, u32::MAX) };
+            return decode_kv_put(code);
         }
     }
-    mem_kv().remove(key);
-    true
+    let _ = key;
+    Err(KvError::Configuration)
 }
 
 pub fn queue_send(queue: &[u8], payload: &[u8]) -> bool {
@@ -101,8 +156,9 @@ unsafe extern "C" fn rb_kv_get(argc: c_int, argv: *const Value, _recv: Value) ->
     }
     let key = ruby_ffi::string_to_bytes(*argv);
     match kv_get(&key) {
-        Some(v) => ruby_ffi::string_from_bytes(&v),
-        None => ruby_ffi::QNIL,
+        Ok(Some(v)) => ruby_ffi::string_from_bytes(&v),
+        Ok(None) => ruby_ffi::QNIL,
+        Err(e) => raise_kv_error(e),
     }
 }
 
@@ -120,7 +176,10 @@ unsafe extern "C" fn rb_kv_put(argc: c_int, argv: *const Value, _recv: Value) ->
     } else {
         0u32
     };
-    ruby_ffi::bool_to_value(kv_put(&key, &val, ttl))
+    match kv_put(&key, &val, ttl) {
+        Ok(()) => ruby_ffi::bool_to_value(true),
+        Err(e) => raise_kv_error(e),
+    }
 }
 
 unsafe extern "C" fn rb_kv_delete(argc: c_int, argv: *const Value, _recv: Value) -> Value {
@@ -131,7 +190,10 @@ unsafe extern "C" fn rb_kv_delete(argc: c_int, argv: *const Value, _recv: Value)
         );
     }
     let key = ruby_ffi::string_to_bytes(*argv);
-    ruby_ffi::bool_to_value(kv_delete(&key))
+    match kv_delete(&key) {
+        Ok(()) => ruby_ffi::bool_to_value(true),
+        Err(e) => raise_kv_error(e),
+    }
 }
 
 unsafe extern "C" fn rb_queue_send(argc: c_int, argv: *const Value, _recv: Value) -> Value {
@@ -149,6 +211,18 @@ unsafe extern "C" fn rb_queue_send(argc: c_int, argv: *const Value, _recv: Value
 pub fn register(railwork_mod: Value) {
     let kv_mod = ruby_ffi::define_module_under(railwork_mod, "KV");
     std::mem::forget(GcPinned::new(kv_mod));
+    let standard_error = ruby_ffi::exception_class("StandardError");
+    let kv_err = ruby_ffi::define_class_under(kv_mod, "Error", standard_error);
+    let kv_cfg_err = ruby_ffi::define_class_under(kv_mod, "ConfigurationError", kv_err);
+    let kv_prov_err = ruby_ffi::define_class_under(kv_mod, "ProviderError", kv_err);
+    std::mem::forget(GcPinned::new(kv_err));
+    std::mem::forget(GcPinned::new(kv_cfg_err));
+    std::mem::forget(GcPinned::new(kv_prov_err));
+    unsafe {
+        KV_ERROR_CLASS = kv_err;
+        KV_CONFIG_ERROR_CLASS = kv_cfg_err;
+        KV_PROVIDER_ERROR_CLASS = kv_prov_err;
+    }
     ruby_ffi::define_module_function(kv_mod, "get", rb_kv_get);
     ruby_ffi::define_module_function(kv_mod, "put", rb_kv_put);
     ruby_ffi::define_module_function(kv_mod, "delete", rb_kv_delete);
@@ -163,12 +237,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kv_fallback_and_queue_without_host() {
-        assert!(kv_put(b"k1", b"v1", 60));
-        assert_eq!(kv_get(b"k1").unwrap(), b"v1");
-        assert!(kv_delete(b"k1"));
-        assert!(kv_get(b"k1").is_none());
-
+    fn kv_and_queue_fail_closed_without_host() {
+        assert_eq!(kv_get(b"k1"), Err(KvError::Configuration));
+        assert_eq!(kv_put(b"k1", b"v1", 60), Err(KvError::Configuration));
+        assert_eq!(kv_delete(b"k1"), Err(KvError::Configuration));
         assert!(!queue_send(b"default", b"{\"job\":\"Test\"}"));
+    }
+
+    #[test]
+    fn decodes_kv_status_codes() {
+        assert_eq!(decode_kv_get(0), Ok(None));
+        assert_eq!(decode_kv_get(2), Err(KvError::Configuration));
+        assert_eq!(decode_kv_get(3), Err(KvError::Provider));
+        assert_eq!(decode_kv_get(4), Err(KvError::Validation));
+        assert_eq!(decode_kv_put(0), Ok(()));
+        assert_eq!(decode_kv_put(-2), Err(KvError::Configuration));
+        assert_eq!(decode_kv_put(-3), Err(KvError::Provider));
+        assert_eq!(decode_kv_put(-1), Err(KvError::Provider));
+        assert_eq!(decode_kv_put(-4), Err(KvError::Validation));
     }
 }
