@@ -451,8 +451,9 @@ export default {
     });
     try {
       const res = await mf.dispatchFetch("http://127.0.0.1/");
-      assert.equal(res.status, 200, await res.text());
-      assert.deepEqual(await res.json(), { ok: true });
+      const text = await res.text();
+      assert.equal(res.status, 200, text);
+      assert.deepEqual(JSON.parse(text), { ok: true });
       console.log("[enterprise] scheduled no-op when no handlers registered: PASS");
     } finally {
       await mf.dispose();
