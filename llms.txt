@@ -1,6 +1,6 @@
 # Railwork
 
-> CRuby runtime for Rails/Rack applications in Cloudflare Workers (v0.4.0 release candidate).
+> CRuby runtime for Rails/Rack applications in Cloudflare Workers (v0.4.0).
 
 ## Start here
 - [Quickstart](docs/quickstart.md): tools, CLI, and verification.
