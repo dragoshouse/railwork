@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "railwork"
-  spec.version = "0.3.2"
+  spec.version = "0.4.0"
   spec.authors = ["Railwork Contributors"]
   spec.summary = "Statically linked CRuby runtime for V8 isolates (Cloudflare Workers, Vercel Edge)"
   spec.description = <<~DESC
