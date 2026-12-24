@@ -48,8 +48,11 @@ module Railwork
 
       def run_schedule(event)
         cron, time = event.values_at("cron", "scheduled_time")
-        handler = @schedules&.fetch(cron, nil) if cron.is_a?(String)
-        return [500, "invalid or unconfigured scheduled event"] unless handler && time.is_a?(Integer) && time >= 0
+        return [500, "invalid scheduled event"] unless cron.is_a?(String) && time.is_a?(Integer) && time >= 0
+        return [200, "no scheduled handlers registered"] if @schedules.nil? || @schedules.empty?
+
+        handler = @schedules.fetch(cron, nil)
+        return [500, "unconfigured scheduled event"] unless handler
 
         handler.call({ cron: cron.freeze, scheduled_time: time }.freeze)
         [200, "ok"]

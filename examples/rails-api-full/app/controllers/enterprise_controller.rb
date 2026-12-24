@@ -273,5 +273,27 @@ module RailsApiFull
     def self.uncaught(_env)
       raise RuntimeError, ENV["RAILWORK_VERIFY_CANARY"] || "SECRET_CANARY_UNCAUGHT"
     end
+
+    def self.runtime_checks(_env)
+      nfc = "cafe\u0301".unicode_normalize(:nfc)
+      nfd = "caf\u00e9".unicode_normalize(:nfd)
+      nfkc = "\uFB01".unicode_normalize(:nfkc)
+      date_error = begin
+        require "date"
+        nil
+      rescue LoadError => e
+        e.message
+      end
+      respond(200, {
+        "unicode_nfc" => nfc,
+        "unicode_nfd_match" => (nfd == "cafe\u0301"),
+        "unicode_normalized" => "caf\u00e9".unicode_normalized?(:nfc),
+        "unicode_nfkc" => nfkc,
+        "utf16be_dummy" => Encoding::UTF_16BE.dummy?,
+        "ucs2be_alias" => (Encoding::UCS_2BE == Encoding::UTF_16BE),
+        "date_load_error" => date_error,
+        "time_utc_iso" => Time.utc(2026, 12, 23, 12, 0, 0).strftime("%Y-%m-%dT%H:%M:%SZ"),
+      })
+    end
   end
 end

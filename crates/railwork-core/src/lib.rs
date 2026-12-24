@@ -592,6 +592,8 @@ mod native_test_stubs {
     #[no_mangle]
     pub extern "C" fn rb_encdb_declare(_: *const c_char) {}
     #[no_mangle]
+    pub extern "C" fn rb_encdb_dummy(_: *const c_char) -> c_int { 0 }
+    #[no_mangle]
     pub extern "C" fn rb_encdb_alias(_: *const c_char, _: *const c_char) -> c_int { 0 }
     #[no_mangle]
     pub extern "C" fn rb_errinfo() -> Value { QNIL }

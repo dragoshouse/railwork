@@ -28,9 +28,20 @@ if defined?(Encoding)
     UTF_8: "UTF-8",
     US_ASCII: "US-ASCII",
     ASCII: "US-ASCII",
+    UTF_16BE: "UTF-16BE",
+    UTF_16LE: "UTF-16LE",
+    UTF_32BE: "UTF-32BE",
+    UTF_32LE: "UTF-32LE",
+    GB18030: "GB18030",
+    UCS_2BE: "UCS-2BE",
+    UCS_4BE: "UCS-4BE",
   }.each do |const_name, enc_name|
     unless Encoding.const_defined?(const_name, false)
-      Encoding.const_set(const_name, Encoding.find(enc_name))
+      begin
+        Encoding.const_set(const_name, Encoding.find(enc_name))
+      rescue ArgumentError
+        nil
+      end
     end
   end
 end

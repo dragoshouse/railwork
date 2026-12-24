@@ -26,6 +26,8 @@ module RailsApiFull
         EnterpriseController.idempotency(env)
       when ["POST", "/__verify/enterprise/uncaught"]
         return EnterpriseController.uncaught(env)
+      when ["POST", "/__verify/enterprise/runtime-checks"]
+        EnterpriseController.runtime_checks(env)
       when ["GET", "/articles"]
         ArticlesController.index(env)
       when ["POST", "/articles"]

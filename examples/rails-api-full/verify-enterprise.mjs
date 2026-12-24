@@ -242,6 +242,19 @@ async function verifyTextBinaryOutcomesBatchAndRedaction(apiDir) {
     assert.equal(uncaught.status, 500);
     assert.ok(!uncaught.text.includes(canary), `canary leaked in 500 body: ${uncaught.text}`);
     console.log("[enterprise] Workstream E (uncaught 500 canary redaction): PASS");
+
+    // Runtime checks: unicode_normalize fix, date_core LoadError confirmation, Time.utc workaround.
+    const rt = await postJson(mf, "/__verify/enterprise/runtime-checks");
+    assert.equal(rt.status, 200, rt.text);
+    assert.equal(rt.json.unicode_nfc, "café");
+    assert.equal(rt.json.unicode_nfd_match, true);
+    assert.equal(rt.json.unicode_normalized, true);
+    assert.equal(rt.json.unicode_nfkc, "fi");
+    assert.equal(rt.json.utf16be_dummy, true);
+    assert.equal(rt.json.ucs2be_alias, true);
+    assert.match(rt.json.date_load_error, /date_core/);
+    assert.equal(rt.json.time_utc_iso, "2026-12-23T12:00:00Z");
+    console.log("[enterprise] runtime checks (unicode_normalize, date_core, Time.utc): PASS");
   } finally {
     await mf.dispose();
   }
@@ -412,6 +425,43 @@ async function verifyTwoWorkerIdempotency(apiDir) {
   }
 }
 
+async function verifyScheduledNoop(apiDir) {
+  const scratch = mkdtempSync(join(tmpdir(), "railwork-sched-noop-"));
+  try {
+    for (const item of ["worker.js", "railwork.wasm", "host"]) {
+      cpSync(join(apiDir, item), join(scratch, item), { recursive: true });
+    }
+    writeFileSync(join(scratch, "sched-probe.mjs"), `
+import worker from "./worker.js";
+export default {
+  async fetch(_request, env, ctx) {
+    await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: 1700000000000 }, env, ctx);
+    return Response.json({ ok: true });
+  },
+};
+`);
+    const mf = new Miniflare({
+      scriptPath: join(scratch, "sched-probe.mjs"),
+      modules: true,
+      modulesRoot: scratch,
+      modulesRules: MOD_RULES,
+      compatibilityDate: "2026-07-01",
+      host: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      const res = await mf.dispatchFetch("http://127.0.0.1/");
+      assert.equal(res.status, 200, await res.text());
+      assert.deepEqual(await res.json(), { ok: true });
+      console.log("[enterprise] scheduled no-op when no handlers registered: PASS");
+    } finally {
+      await mf.dispose();
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const apiDir = resolve(process.argv[2] ?? join(repoRoot, "dist/rails-api-full"));
   await verifyEmittedD1Examples(resolve(process.argv[3] ?? join(repoRoot, "dist")));
@@ -419,6 +469,7 @@ async function main() {
   await verifyTextBinaryOutcomesBatchAndRedaction(apiDir);
   await verifyMultiWorkerKvAndOutage(apiDir);
   await verifyTwoWorkerIdempotency(apiDir);
+  await verifyScheduledNoop(apiDir);
   console.log("[enterprise] ALL ENTERPRISE SERVERLESS CHECKS PASSED");
 }
 

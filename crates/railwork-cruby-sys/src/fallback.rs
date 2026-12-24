@@ -26,6 +26,7 @@ extern "C" {
     #[allow(dead_code)]
     pub(crate) fn rb_provide(feature: *const c_char);
     pub(crate) fn rb_encdb_declare(name: *const c_char);
+    pub(crate) fn rb_encdb_dummy(name: *const c_char) -> c_int;
     pub(crate) fn rb_encdb_alias(alias: *const c_char, orig: *const c_char) -> c_int;
     pub(crate) fn rb_errinfo() -> Value;
     pub(crate) fn rb_set_errinfo(err: Value);
